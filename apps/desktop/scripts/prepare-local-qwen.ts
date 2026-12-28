@@ -5,10 +5,10 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * Replace staged files rather than mutating any package manager hard links.
+ * Remove local paths from staged files before computing runtime integrity hashes.
  * @param root - Prepared desktop profile directory.
  */
-export function prepareLocalDependencies(root) {
+export function prepareLocalDependencies(root: string): void {
   const modules = join(root, 'node_modules', '@deepseek-ai')
   const chunks = join(modules, 'dsh-experimental-inspector/lib/devtools/chunks')
   for (const name of readdirSync(chunks)) {

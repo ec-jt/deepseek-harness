@@ -1,6 +1,6 @@
 /** Build an ad hoc Apple Silicon DMG without reading the user's model settings. */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Run on Apple Silicon')
@@ -31,13 +31,4 @@ try {
   // Desktop packaging temporarily deselects the source helper.
   run('pnpm', ['run', 'build:native-cua'])
 }
-const artifacts = join(build, 'targets/mac-arm64/unsigned-artifacts')
-const app = join(artifacts, 'mac-arm64/DeepSeek Harness.app')
-run('/usr/bin/codesign', ['--verify', '--strict', app])
-const image = mkdtempSync(join(build, 'qwen-image-'))
-run('/usr/bin/ditto', ['--norsrc', '--noextattr', '--noacl', app, join(image, 'DeepSeek Harness.app')])
-symlinkSync('/Applications', join(image, 'Applications'))
-const dmg = join(artifacts, 'DeepSeek-Harness-Qwen-arm64-adhoc.dmg')
-run('/usr/bin/hdiutil', ['create', '-ov', '-format', 'UDZO', '-fs', 'HFS+', '-volname', 'DeepSeek Harness Qwen', '-srcfolder', image, dmg])
-run('/usr/bin/hdiutil', ['verify', dmg])
-console.log('Disk image:', dmg)
+await import('./disk-image.mjs')

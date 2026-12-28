@@ -22,6 +22,7 @@ import {
 } from '../src/core-package-set.ts'
 import { smokePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
+import { prepareLocalDependencies } from './prepare-local-qwen.ts'
 import { prepareRuntimeManifests } from './prepare-runtime-manifests.ts'
 import { prepareRuntimePatches, verifyRuntimePatches } from './prepare-runtime-patches.ts'
 import { writeDesktopRuntime, writeDesktopRuntimeAsync, verifyDesktopRuntime } from '../src/runtime-tree.ts'
@@ -190,6 +191,12 @@ async function main(): Promise<void> {
     if (target.platform === 'darwin' || target.platform === 'win32') {
       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:cua-animator',
         async () => { buildCuaAnimator(DSH_OUTPUT_ROOT, target) })
+    }
+    if (process.env.DSH_LOCAL_QWEN_RESOURCES !== undefined) {
+      if (targetName !== 'mac-arm64' || process.env.DSH_DESKTOP_UNSIGNED !== '1') {
+        throw new Error('Local Qwen requires an unsigned macOS arm64 build')
+      }
+      prepareLocalDependencies(DSH_OUTPUT_ROOT)
     }
     if (target.platform === 'darwin' && process.env.DSH_DESKTOP_UNSIGNED !== '1') {
       readCuaApplication(join(DSH_OUTPUT_ROOT, 'node_modules/@deepseek-ai/dsh-cua-macos/native/bin', `darwin-${target.arch}`))
