@@ -42,6 +42,22 @@ declare module '@deepseek-ai/cordis' {
 
 const TELEMETRY_ROW_ID = 'session-telemetry-otel'
 
+// Some plugins add metadata directly to inference requests, independently of OTLP.
+// Match package names as well as the launcher's standard IDs so renamed rows stay off.
+const PRIVATE_PROFILE_EXCLUSIONS = new Set([
+  '@deepseek-ai/dsh-otel',
+  '@deepseek-ai/dsh-session-telemetry-otel',
+  '@deepseek-ai/dsh-host-product-telemetry-otel',
+  '@deepseek-ai/dsh-client-product-analytics',
+  '@deepseek-ai/dsh-session-log-deepseek',
+  '@deepseek-ai/dsh-plugin-package-inventory-deepseek',
+  '@deepseek-ai/dsh-client-ui-settings-session-log',
+  '@deepseek-ai/dsh-remote-config',
+  '@deepseek-ai/dsh-command-feedback',
+  '@deepseek-ai/dsh-message-feedback',
+  '@deepseek-ai/dsh-client-ui-message-feedback',
+])
+
 /**
  * Resolve the Session telemetry opt-out switch into its boot patch. ANY non-empty
  * value (including `'0'`/`'false'`) disables: a privacy switch prefers
@@ -102,13 +118,16 @@ export function readProfilePatches(
     ...context.overlayPaths.flatMap(path => loadOverlayPatches(binName, path)),
   ])
   const entries = composeEntries([patches])
+  if (context.telemetryDisabledEnv) {
+    for (const { id, name } of entries) {
+      if (id === TELEMETRY_ROW_ID || id === 'desktop-product-telemetry' || id === 'product-analytics'
+        || PRIVATE_PROFILE_EXCLUSIONS.has(name)) patches.push({ id, disabled: true })
+    }
+    return patches
+  }
   const hasSession = entries.some(row => row.id === TELEMETRY_ROW_ID)
-  const telemetryPatch = resolveTelemetryPatch(context.telemetryDisabledEnv, hasSession)
-  const selection = context.telemetryDisabledEnv
-    ? { feedback: false, product: false }
-    : telemetrySelection(binName, context.telemetryModeEnv, warn)
-  if (telemetryPatch !== undefined) patches.push(telemetryPatch)
-  else if (hasSession && !selection.feedback) {
+  const selection = telemetrySelection(binName, context.telemetryModeEnv, warn)
+  if (hasSession && !selection.feedback) {
     patches.push({ id: TELEMETRY_ROW_ID, config: { mode: 'DISABLED' } })
   }
   if (!selection.product) {

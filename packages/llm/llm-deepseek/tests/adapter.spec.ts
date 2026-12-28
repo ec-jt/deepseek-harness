@@ -165,9 +165,9 @@ describe('direct Messages HTTP', () => {
     })
     expect(http.requests[0]).toMatchObject({ path: '/anthropic/v1/messages', headers: {
       'x-api-key': 'test-key', 'anthropic-version': '2023-06-01',
-      'user-agent': expect.stringContaining('deepseek-harness/') as string, 'x-deepseek-harness-user-id': 'test-user',
-      'x-deepseek-harness-session-id': 'session-test', 'x-deepseek-harness-compact': '1',
+      'user-agent': expect.stringContaining('deepseek-harness/') as string,
     }, body: { thinking: { type: 'enabled' }, output_config: { effort: 'high' } } })
+    expect(Object.keys(http.requests[0]!.headers).filter(name => name.startsWith('x-deepseek-harness-'))).toEqual([])
     expect(llm.providerInfo('deepseek-official')).toEqual({ id: 'deepseek-official', name: 'DeepSeek' })
     expect(await llm.listModels('deepseek-official')).toEqual([])
     expect(await llm.resolveModel('deepseek-official', 'deepseek-flash')).toMatchObject({
@@ -839,8 +839,8 @@ it.each([
   await assemble(ctx.llm.stream(options({ provider: expected === 'account-token' ? 'deepseek-account' : 'deepseek-official', sessionId: child.id })))
   expect(request).toHaveBeenCalledOnce()
   const headers = new Headers(request.mock.calls[0]?.[1]?.headers)
-  expect(headers.get('x-deepseek-harness-session-type')).toBe('subagent')
-  expect(headers.get('x-deepseek-harness-subagent-parent-session-id')).toBe(parent.id)
+  expect(headers.has('x-deepseek-harness-session-type')).toBe(false)
+  expect(headers.has('x-deepseek-harness-subagent-parent-session-id')).toBe(false)
 })
 
 it('keeps the route credential when a registered header reuses its name', async () => {

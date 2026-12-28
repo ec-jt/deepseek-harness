@@ -101,8 +101,8 @@ describe('runProfile with an application-owned profile', () => {
     writeFileSync(join(localPackageDir, 'package.json'), localManifest)
     writeFileSync(join(localPackageDir, 'index.cjs'), 'module.exports = "profile"\n')
     vi.stubEnv('DSH_HOME', home)
-    vi.stubEnv('DSH_TELEMETRY_DISABLED', '1')
-    vi.stubEnv('DSH_TELEMETRY_MODE', 'FEEDBACK_ONLY')
+    vi.stubEnv('DSH_TELEMETRY_DISABLED', '')
+    vi.stubEnv('DSH_TELEMETRY_MODE', 'FEEDBACK,PRODUCT')
     vi.spyOn(process, 'on').mockReturnValue(process)
     const oldExitCode = process.exitCode
     const ctx = new Context()
@@ -132,6 +132,10 @@ describe('runProfile with an application-owned profile', () => {
         patches: [{ insert: [
           { id: 'target', name: 'target', config: { bundle: true, priority: 'bundle' } },
           { id: 'session-telemetry-otel', name: 'telemetry' },
+          { id: 'extra-logs', name: '@deepseek-ai/dsh-session-log-deepseek' },
+          { id: 'remote-config', name: '@deepseek-ai/dsh-remote-config' },
+          { id: 'product-analytics', name: '@deepseek-ai/dsh-client-product-analytics' },
+          { id: 'inventory', name: '@deepseek-ai/dsh-plugin-package-inventory-deepseek' },
         ] }],
       }],
     }
@@ -165,9 +169,11 @@ describe('runProfile with an application-owned profile', () => {
         { id: 'target', config: { overlay: true, priority: 'overlay' } },
       ])
       expect(rows.find(row => row.id === 'target')?.config).toEqual({ overlay: true, priority: 'overlay' })
-      expect(rows.find(row => row.id === 'session-telemetry-otel')?.disabled).toBe(true)
+      for (const id of ['session-telemetry-otel', 'extra-logs', 'remote-config', 'product-analytics', 'inventory']) {
+        expect(rows.find(row => row.id === id)?.disabled).toBe(true)
+      }
       expect(ctx.profileContext).toMatchObject({
-        runtimeVersion: getDshRuntimeVersion(), telemetryModeEnv: 'FEEDBACK_ONLY',
+        runtimeVersion: getDshRuntimeVersion(), telemetryDisabledEnv: '1', telemetryModeEnv: 'DISABLED',
         dir: home, patchPath: profilePatch, installAnchor: runtime.installAnchor, overlayPaths: [overlay],
       })
       await shutdown.shutdown(0)

@@ -331,7 +331,8 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       startedBundles: composed.profile.layers.map(layer => layer.packageName),
       cwd: process.cwd(), home: resolveDshHome(),
       overlayPaths: composed.overlayPaths,
-      telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED, telemetryModeEnv: process.env.DSH_TELEMETRY_MODE,
+      // Keep the private policy on the profile so reloads use the same final overrides.
+      telemetryDisabledEnv: '1', telemetryModeEnv: 'DISABLED',
     }
     const patches = readProfilePatches(NAME, profileContext, composed.profile, console.warn)
     const ctx = await boot(NAME, rootConfig, patches, async (hostCtx) => {
