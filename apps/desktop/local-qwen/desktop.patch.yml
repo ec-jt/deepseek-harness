@@ -1,0 +1,45 @@
+- { id: remote-config, disabled: true }
+- { id: session-title-llm, disabled: true }
+- { id: otel, disabled: true }
+- { id: session-telemetry-otel, disabled: true }
+- { id: product-analytics, disabled: true }
+- { id: desktop-product-telemetry, disabled: true }
+- { id: message-feedback, disabled: true }
+- { id: command-feedback, disabled: true }
+- { id: ui-message-feedback, disabled: true }
+- { id: session-log-deepseek, disabled: true }
+- { id: ui-settings-session-log, disabled: true }
+- { id: plugin-package-inventory-deepseek, disabled: true }
+- { id: web-search-deepseek, disabled: true }
+- { id: web-deepseek-api, disabled: true }
+- { id: llm-deepseek, disabled: true }
+- { id: llm-deepseek-account, disabled: true }
+- insert:
+    - id: llm-pi-ai-qwen-local
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: qwen-local
+        displayName: Local Qwen
+        api: openai-completions
+        baseURL: !!js process.env.DSH_LOCAL_QWEN_URL
+        apiKeyEnv: QWEN_LOCAL_API_KEY
+        compat:
+          promptCacheKeyMode: disabled
+          supportsStore: false
+          supportsDeveloperRole: false
+          supportsReasoningEffort: false
+          maxTokensField: max_tokens
+        models:
+          - id: !!js process.env.DSH_LOCAL_QWEN_MODEL
+            contextWindow: 1048576
+            input: [text, image]
+    - id: desktop-native-chain
+      name: ./native-chain.mjs
+- id: agent-default-model
+  config:
+    provider: qwen-local
+    model: !!js process.env.DSH_LOCAL_QWEN_MODEL
+- id: cua-macos
+  config:
+    agentPreset: ptc
+    helperPath: !!js process.env.DSH_LOCAL_MAC_HELPER

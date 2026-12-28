@@ -239,6 +239,12 @@ Desktop 在 Host 启动后、打开工作区前检查模型 API Key 引用是否
 
 ## 打包
 
+本分支提供可选的 Apple 芯片版本。安装工作区依赖和 Xcode 后，在仓库根目录运行 `node apps/desktop/local-qwen/build.mjs`。脚本构建原生辅助程序，并输出使用临时签名的应用和未经 Apple 公证的 DMG 路径。将 DeepSeek Harness 拖入“应用程序”。此版本与上游使用相同的应用名称和包标识符，替换前请备份已有安装。
+
+该版本跳过 DeepSeek 登录，并停用遥测、会话上传、插件清单上报和远程配置。默认将提示词、工具结果和请求的截图发送至 `http://127.0.0.1:8000/v1` 上的 `qwen4` 模型。请另行运行支持图片并兼容 OpenAI 接口的服务。客户端声明上下文长度为 1,048,576 个词元，并使用占位 API 密钥 `local`。要指定服务器，请将 `{"baseURL":"http://127.0.0.1:8000/v1","model":"test-model"}` 中的值替换为实际配置，保存至 `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json` 并重启。请使用 HTTP 或 HTTPS，以及回环地址或 Tailscale 网络中的 IPv4 地址。删除此文件可恢复默认值。退出应用后删除整个 `qwen-local` 文件夹可清除本地会话、附件和设置。
+
+打开“插件 → 电脑操作”，为 DSH Computer Use Dev 请求辅助功能和屏幕录制权限。请逐个授权目标应用。内置的 `cua_run_code` 扩展提供 `cua.checkPermissions()` 和 `cua.chain(win, actions, app)`，支持最多 16 个操作，截图须放在最后。对 Harness 自身执行包含键盘输入的操作时，辅助程序会在点击以获取焦点之前将其置于前台。向其他服务器共享截图前请检查截图内容。
+
 <a id="release-versions"></a>
 <a id="upload-updates"></a>
 <a id="windows-ev-signing"></a>

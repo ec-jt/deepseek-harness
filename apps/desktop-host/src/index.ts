@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' } },
+    options: { 'frame-receiver-path': { type: 'string' }, 'local-qwen': { type: 'boolean' } },
   })
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: [],
+    patchFiles: values['local-qwen'] ? [join(runtimeDir, '..', '..', 'local-qwen', 'desktop.patch.yml')] : [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {

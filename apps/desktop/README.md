@@ -239,6 +239,12 @@ The welcome window follows system appearance with the design’s Platform light/
 
 ## Package
 
+This fork includes an optional Apple Silicon build. Run `node apps/desktop/local-qwen/build.mjs` from the repository root with the workspace dependencies and Xcode installed. The script builds the native helper and prints the path to an ad hoc signed app and its unnotarized DMG. Drag DeepSeek Harness into Applications. This build uses the same app name and bundle ID as upstream. Keep a copy of an existing installation before replacing it.
+
+This build skips DeepSeek sign-in and disables telemetry, session uploads, plugin inventory reporting and remote configuration. By default it sends prompts, tool results and requested screenshots to model `qwen4` at `http://127.0.0.1:8000/v1`. Run an image-capable OpenAI-compatible server separately. The client advertises a 1,048,576-token context and uses the placeholder API key `local`. To select your server, save `{"baseURL":"http://127.0.0.1:8000/v1","model":"test-model"}` with your values in `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json` and restart. Use HTTP or HTTPS with loopback or a tailnet IPv4 address. Removing the file restores the defaults. Quit the app and remove the entire `qwen-local` folder to delete its local sessions, attachments and settings.
+
+Open Plugins → Computer use to request Accessibility and Screen Recording for DSH Computer Use Dev. Approve target apps individually. The bundled `cua_run_code` extension supports `cua.checkPermissions()` and `cua.chain(win, actions, app)` with up to 16 actions and a final screenshot. Keyboard batches targeting Harness bring it forward before the focus click. Review captured content before sharing it with another server.
+
 <a id="release-versions"></a>
 <a id="upload-updates"></a>
 <a id="windows-ev-signing"></a>
