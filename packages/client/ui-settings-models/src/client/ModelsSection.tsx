@@ -14,7 +14,14 @@ import type { LlmNativeAuth, SettingsNamespaceView } from '@deepseek-ai/dsh-api-
 import type {} from './slot-contract.ts'
 import { AuxiliaryModels, auxiliaryActions } from './AuxiliaryModels.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
-import { deriveKeyRef, PI_AI_ADAPTER_NS, PI_AI_PROFILE_PATH, protocolChoices, providerUsable, reasoningLevelChoices } from './store.ts'
+import { ProviderConnectionCard } from './ProviderConnectionCard.tsx'
+import { ClaudeAccessCard } from './ClaudeAccessCard.tsx'
+import type { ProviderConnectionFace } from './provider-connection.ts'
+import type { ClaudeSubscriptionFace } from './claude-subscription.ts'
+import {
+  deriveKeyRef, isClaudeSubscription, isSubscriptionConnection, PI_AI_ADAPTER_NS, PI_AI_PROFILE_PATH,
+  protocolChoices, providerUsable, reasoningLevelChoices,
+} from './store.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
@@ -37,6 +44,18 @@ export interface ModelsSectionInjected {
   schema: SettingsSchemaOperations
   /** Section copy. */
   t: (key: keyof typeof en) => string
+  /**
+   * The ChatGPT subscription connection controller. Present when this profile
+   * serves the openai-codex connection; the section renders its card for the
+   * sign-in-only provider row it owns.
+   */
+  providerConnection?: ProviderConnectionFace
+  /**
+   * The official Claude Code subscription sign-in. Present when the
+   * claudeSubscription Remote is mounted; the Claude card drives sign-in,
+   * cancel, and disconnect beside the API-billing notice.
+   */
+  claudeSubscription?: ClaudeSubscriptionFace
 }
 
 /**
@@ -267,16 +286,21 @@ export function providerCopy(template: string, target: ProviderIdentity): string
  * @returns the section, or null while the shell has not injected yet.
  */
 export function ModelsSection(props: ModelsSectionProps): ReactNode {
-  const { controller, useSnapshot, operations, schema, t, renderSlot } = props
+  const { controller, useSnapshot, operations, schema, t, providerConnection, claudeSubscription, renderSlot } = props
   if (
     controller === undefined || useSnapshot === undefined || operations === undefined
     || schema === undefined || t === undefined
   ) return null
-  return <Loaded injected={{ controller, useSnapshot, operations, schema, t }} renderSlot={renderSlot} />
+  const injected = {
+    controller, useSnapshot, operations, schema, t,
+    ...providerConnection === undefined ? {} : { providerConnection },
+    ...claudeSubscription === undefined ? {} : { claudeSubscription },
+  }
+  return <Loaded injected={injected} renderSlot={renderSlot} />
 }
 
 function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderSlot: ModelsRenderSlot }): ReactNode {
-  const { controller, operations, schema, t } = injected
+  const { controller, operations, schema, t, providerConnection, claudeSubscription } = injected
   const auxiliary = useMemo(() => ({
     ...auxiliaryActions(controller, operations),
     reload: () => controller.reloadAuxiliary(),
@@ -388,11 +412,14 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // One fact decides both first-run postures on this page and the onboarding
   // step: whether the user already has a provider to talk to.
   const anyUsable = state.rows.some(providerUsable)
-  const configured = state.rows.filter(row => row.configured)
+  // The sign-in-only connection row is served by the connection card, not the key
+  // editor, so it leaves the ordinary configured rows whether dormant or configured.
+  const connections = providerConnection === undefined ? [] : state.rows.filter(isSubscriptionConnection)
+  const configured = state.rows.filter(row => row.configured && !connections.includes(row))
   const configurable = state.rows.filter(row => state.namespaces.has(row.entry.settingsNs))
   const addable: AddableRow[] = state.rows.flatMap((row) => {
     const namespace = state.namespaces.get(row.entry.settingsNs)
-    return namespace === undefined || row.configured ? [] : [{ row, namespace }]
+    return namespace === undefined || row.configured || connections.includes(row) ? [] : [{ row, namespace }]
   })
   // Hand-declared routes live in the pi-ai namespace, which is also the only
   // one whose schema names the protocols one may speak; without it mounted
@@ -470,6 +497,31 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
           </p>
         )}
       <ul className={styles['rows']}>
+        {providerConnection !== undefined && connections.length > 0
+          ? (
+            <li key="__provider_connection" className={styles['rowCard']}>
+              <ProviderConnectionCard
+                connection={providerConnection}
+                title={t('connectionTitle')}
+                primaryAvailable={connections.some(row => row.entry.provider === 'openai-codex')}
+                secondaryAvailable={connections.some(row => row.entry.provider === 'openai-codex-2')}
+                t={t}
+              />
+            </li>
+          )
+          : null}
+        {/* The ordinary Anthropic API catalog does not imply desktop sign-in support. */}
+        {state.rows.some(isClaudeSubscription)
+          ? (
+            <li key="__claude_access" className={styles['rowCard']}>
+              <ClaudeAccessCard
+                title={t('claudeAccessTitle')}
+                t={t}
+                {...claudeSubscription === undefined ? {} : { subscription: claudeSubscription }}
+              />
+            </li>
+          )
+          : null}
         {configured.map((row) => {
           const target = targetOf(row)
           const namespace = state.namespaces.get(target.settingsNs)

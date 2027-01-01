@@ -14,6 +14,26 @@ Keys are write-only. The page receives a redacted descriptor after saving, never
 
 With a key saved and the default endpoint, DeepSeek's models follow the list the DeepSeek API publishes. The list loads when the models are first needed, refreshes in the background about every ten minutes while they are in use, and falls back to the built-in models when it cannot load. Editing **Models** keeps your own list instead and stops following the published one; **Restore defaults** follows it again and reloads it. While the published list is in use, the card shows the built-in models, so a newly published model appears only in the model picker. The [API-key provider reference](../../../packages/llm/llm-deepseek-api-key/README.md) owns the listing, fallback, and gating rules.
 
+## Connect a ChatGPT subscription
+
+In **Settings → Models**, find **ChatGPT subscription · Codex**. If it says **Signed in**, select a model from this group in the composer. The status reflects a saved login in the current Harness profile.
+
+To connect, choose **Sign in**. Follow the verification link and enter the one-time code on the OpenAI page. Keep the code private. You can cancel from the card. After sign-in, choose a subscription model for the next request. Connecting leaves your default model unchanged.
+
+Choose **Add account** to connect a second ChatGPT account. Open the verification link in a browser profile signed in to that account. In the composer, choose a model under **ChatGPT subscription · Codex** for Account 1 or **ChatGPT subscription · Codex 2** for Account 2. An existing provider may keep its custom name.
+
+To disconnect one account, choose **Remove account** on its row, check the account number and confirm. This removes only that saved login from the current Harness profile. Your subscription, conversations and model settings stay in place. If a conversation used the removed account, choose another model before continuing.
+
+## Use a Claude subscription in local Desktop
+
+In the local macOS build, open **Settings → Models** and start sign-in on the Claude card. Approve the request in the browser opened by Claude Code. Once connected, open the model menu in the composer and choose **Claude Opus** or **Claude Sonnet** under **Claude subscription**. Your plan determines which requests Claude Code accepts. Connecting leaves the default model unchanged.
+
+To adjust thinking for the selected Claude model, reopen the composer’s model menu and choose **Effort**. The menu lists the levels Claude Code reports for that model. Choose **Default** to let Claude Code decide. A change applies to subsequent requests in this conversation.
+
+The official Claude Code executable manages the login in a dedicated profile shared with the local Claude launcher. Disconnecting signs that profile out. The subscription route stops if sign-in expires. The separate `anthropic` provider uses API billing.
+
+Selecting Claude sends conversation history, attachments and tool results to Anthropic. Start a new chat to keep an existing local conversation private.
+
 ## Add a third-party provider
 
 Choose **Add model provider**. The card opens on **Third-party model provider**: pick a provider dsh ships with — the list shows provider ids such as `anthropic`, `openai`, `moonshotai` for Kimi, or `zai` for GLM — enter its API key, and save. The installed catalog supplies the endpoint, protocol, and model list.

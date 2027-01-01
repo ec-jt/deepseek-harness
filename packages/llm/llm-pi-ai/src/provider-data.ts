@@ -10,7 +10,7 @@ import { PROVIDER_DATA } from './provider-data.generated.ts'
  * @returns Known metadata, or only a fixed public endpoint for an unrecorded provider.
  */
 export function providerDefaultsOf(provider: Provider): Pick<LlmConfigurableProvider, 'nativeAuth' | 'defaultBaseURL' | 'baseURLEnv'> {
-  const data = PROVIDER_DATA[provider.id]
+  const data = PROVIDER_DATA[provider.id === 'openai-codex-2' ? 'openai-codex' : provider.id]
   // A consumer can install a newer pi-ai within the dependency range. An
   // unrecorded provider remains configurable without guessed auth metadata.
   if (data === undefined) return provider.baseUrl && !provider.baseUrl.includes('{') ? { defaultBaseURL: provider.baseUrl } : {}

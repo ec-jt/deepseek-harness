@@ -28,6 +28,44 @@ When `ctx.auxiliaryModel` is available, `auxiliarySlots` lists active auxiliary 
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxclaudesubscriptioncontroller--claudesubscriptioncontroller"></a>
+
+### `ctx.claudeSubscriptionController` — `ClaudeSubscriptionController`
+
+Subscription actions for the local Claude Code profile in Settings → Models.
+
+```ts cordis-catalog
+/**
+ * Check the local Claude Code profile without starting a sign-in flow.
+ *
+ * @returns Redacted account status and whether browser authorization is pending.
+ */
+@Remote async status(): Promise<ClaudeSubscriptionState>
+
+/**
+ * Start browser sign-in through Claude Code and wait for approval.
+ *
+ * @returns Verified status after the user approves the official browser flow.
+ */
+@Remote async signIn(): Promise<ClaudeSubscriptionState>
+
+/**
+ * Stop a pending sign-in and wait for the Claude Code process to exit.
+ *
+ * @returns Current status after the login process has stopped.
+ */
+@Remote async cancel(): Promise<ClaudeSubscriptionState>
+
+/**
+ * Sign out of the Claude Code profile used by Harness.
+ *
+ * @returns Verified status after the user explicitly disconnects this profile.
+ */
+@Remote async signOut(): Promise<ClaudeSubscriptionState>
+```
+
+Source: [`packages/api/settings-controller/src/claude-subscription.ts`](../../packages/api/settings-controller/src/claude-subscription.ts)
+
 <a id="ctxmodelcontroller--modelcontroller"></a>
 
 ### `ctx.modelController` — `ModelController`
@@ -51,6 +89,67 @@ Global model selection API over the LLM registry and the configured Agent defaul
 ```
 
 Source: [`packages/api/settings-controller/src/models.ts`](../../packages/api/settings-controller/src/models.ts)
+
+<a id="ctxproviderconnectionscontroller--providerconnectionscontroller"></a>
+
+### `ctx.providerConnectionsController` — `ProviderConnectionsController`
+
+Host service backing the generated `ctx.remote.providerConnections` namespace. It reads only credential metadata for status, drives the registered ChatGPT authorization flows for sign-in, and removes a record for sign-out. Every notice it forwards is secret-free.
+
+```ts cordis-catalog
+/**
+ * Read the saved sign-in status of the ChatGPT connections and whether an
+ * attempt is running. Credential metadata only: no secret value crosses this call.
+ * @returns the saved and live connection state.
+ */
+@Remote async status(): Promise<ProviderConnectionStatus>
+
+/**
+ * Start a device sign-in for one ChatGPT route when it is not already connected.
+ * The watch stream carries its progress.
+ * @param route - the connection to sign in.
+ * @returns the current connection status.
+ * @throws RemoteError when no flow claims the route, a sign-in is already running, or it is already connected.
+ */
+@Remote async begin(route: CodexAccount): Promise<ProviderConnectionStatus>
+
+/**
+ * Withdraw only the attempt started here. Leave saved sign-ins untouched.
+ * @returns the status after cancellation.
+ */
+@Remote async cancel(): Promise<ProviderConnectionStatus>
+
+/**
+ * Remove one saved ChatGPT sign-in while preserving the other slot and route
+ * settings. Confirmed removal is re-reading {@link status}. Only the ChatGPT
+ * OAuth grant record is removed; an Anthropic API-key credential is never
+ * touched by this controller.
+ * @param route - route named in the confirmation dialog.
+ * @returns the status after removal.
+ */
+@Remote async signOut(route: CodexAccount): Promise<ProviderConnectionStatus>
+
+/**
+ * Set or clear the user-set custom label for one ChatGPT account, stored on its
+ * pi-ai profile so it survives sign-out, restarts, and token refreshes. An empty
+ * or whitespace-only label clears the override.
+ * @param route - the route to label.
+ * @param label - the custom label; empty clears it.
+ * @returns the status after the change.
+ * @throws RemoteError when the label is too long, no settings provider is mounted, or the write is refused.
+ */
+@Remote async setLabel(route: CodexAccount, label: string): Promise<ProviderConnectionStatus>
+
+/**
+ * Stream the connection view: the current state first, then every change. Each
+ * subscriber owns its own signal; disposal also ends the stream.
+ * @param signal - the Client's observation lifetime.
+ * @returns the current view, then each changed view until the signal or host ends it.
+ */
+@Remote({ mode: 'stream' }) async *watch(signal: AbortSignal): AsyncIterable<ProviderConnectionView>
+```
+
+Source: [`packages/api/settings-controller/src/provider-connections.ts`](../../packages/api/settings-controller/src/provider-connections.ts)
 
 <a id="ctxsettings--settingsforms"></a>
 

@@ -41,6 +41,8 @@ const { stdout, stderr } = await runNativeCommand('osascript', ['-e', script], s
 
 On exit 0 the call resolves with captured stdout and stderr. On any failure it rejects with the exit `code` and both captured streams attached, so a caller can tell a missing tool (`ENOENT`), a cancellation (`ABORT_ERR`), and a real command failure apart without re-running the command. The required fourth argument, `window: 'hidden' | 'visible'`, controls Windows startup visibility and has no effect on other platforms. Background commands pass `'hidden'`; GUI launchers pass `'visible'`. The path opener selects `'visible'` for Explorer, including WSL handoffs and file selection, because hiding Explorer also hides its folder window.
 
+The local macOS Desktop host uses `claudeCodeCommand()` for a dedicated Claude Code profile with a restricted environment. `claudeCodeStatus()` returns only `connected`, `signed-out` or `unavailable`. Only a first-party Claude account login enables this route.
+
 ### Launching a desktop application
 
 Use `launchDetached(command, args, options)` for a local application that can keep running after the Host exits. Supply a scrubbed `baseEnv` at launch time. The launcher removes inherited `ELECTRON_RUN_AS_NODE` entries case-insensitively, then applies explicit `env` overrides. Set `windowsHide: true` to hide the launcher window on Windows.

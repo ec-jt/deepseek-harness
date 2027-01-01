@@ -276,6 +276,12 @@
   cursor: default;
 }
 
+/* The collapsed row contains only the toggle; retire the expanded wordmark's
+   flex box so its frozen width cannot leave a ghost column during the slide. */
+.collapsed .brand {
+  display: none;
+}
+
 /* Mark and name are independent slots; the shell owns their shared baseline,
    spacing, and height so either occupant can vary in width. */
 .brandIdentity {
@@ -672,6 +678,25 @@
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* Selection and hover share a fill. Keep the current panel distinct with a
+   restrained inset accent that stays inside the existing rounded row. */
+.panelEntryActive .panelRow,
+.panelEntryActive .panelTitle {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.panelEntryActive .panelRow {
+  box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary);
+}
+
+.collapsed .panelEntryActive .panelRow {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-state-business-primary);
+}
+
+.panelEntryActive .panelTitle {
+  font-weight: 500;
+}
+
 .panelUnpin {
   position: absolute;
   right: 0;
@@ -745,6 +770,22 @@
   margin-bottom: 8px;
 }
 
+/* Align the separators with the leading icons. The navigation rule scrolls
+   with the panels and the footer rule stays with its actions. */
+.root:not(.collapsed) .panelList {
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.root:not(.collapsed) .panelList::after,
+.root:not(.collapsed) .footArea:has(.footerActions > *, .settingsArea > *)::before {
+  content: '';
+  flex: none;
+  height: 0.5px;
+  margin: 8px var(--dsh-sidebar-row-padding) 0;
+  background: var(--dsw-alias-border-l3);
+}
+
 /* Panel entries use a 3px paint inset, the New Session bar's 12px radius,
    the session rows' hover/selected fill, and the primary ink. */
 .panelRow {
@@ -765,6 +806,7 @@
   line-height: 22px;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 
 @media (hover: hover) {
@@ -849,6 +891,10 @@
   flex-direction: column;
 }
 
+.root:not(.collapsed) .footArea::before {
+  margin-bottom: 6px;
+}
+
 .settingsArea,
 .footerActions {
   flex: none;
@@ -872,6 +918,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .panelRow,
   :global([data-platform='darwin']) :where(.root:not([role='dialog'])) .newSession,
   :global([data-platform='darwin']) .scrollFade,
   .root[data-sidebar-animating],

@@ -836,6 +836,29 @@ describe('toStreamChunks', () => {
     ])
   })
 
+  it('keeps cancellation, HTTP failures and previously streamed tools out of Qwen4 argument recovery', async () => {
+    const errorMessage = 'Malformed Qwen4 tool call: text outside a parameter'
+    const error = assistant({ stopReason: 'error', errorMessage })
+    const rejection = { type: 'error', reason: 'error', error } as const
+    const interrupted = await collect(toStreamChunks(feed(rejection), undefined, AbortSignal.abort()))
+    expect(interrupted.at(-1)).toMatchObject({ reason: { kind: 'aborted' } })
+    const http = await collect(toStreamChunks(feed(rejection), undefined, undefined, undefined, undefined,
+      () => ({ status: 400, headers: {} })))
+    expect(http.at(-1)).toMatchObject({ reason: { failure: { code: 'INVALID_REQUEST', status: 400 } } })
+    const started = await collect(toStreamChunks(feed(
+      { type: 'toolcall_start', contentIndex: 0, partial: partialWithToolCall }, rejection,
+    )))
+    expect(started.at(-1)).toMatchObject({ reason: { failure: { code: 'PI_AI_ERROR' } } })
+    for (const other of [
+      { ...error, content: partialWithToolCall.content },
+      { ...error, errorMessage: 'Malformed Qwen4 tool call: other failure' },
+      { ...error, api: 'anthropic-messages' as const },
+    ]) {
+      const chunks = await collect(toStreamChunks(feed({ ...rejection, error: other })))
+      expect(chunks.at(-1)).toMatchObject({ reason: { failure: { code: 'PI_AI_ERROR' } } })
+    }
+  })
+
   it('maps aborted error events to aborted finish', async () => {
     const error = assistant({ stopReason: 'aborted' })
     const chunks = await collect(toStreamChunks(feed({ type: 'error', reason: 'aborted', error })))

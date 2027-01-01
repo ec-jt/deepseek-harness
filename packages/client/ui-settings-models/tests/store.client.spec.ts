@@ -31,6 +31,20 @@ it('carries the endpoint and native authentication the adapter reports onto the 
   }])
 })
 
+it('carries the OAuth-only sign-in shape of the subscription route onto the row', () => {
+  // openai-codex authenticates through a stored OAuth sign-in and reads no key
+  // environment; the join preserves that, plus its ChatGPT endpoint, so a surface
+  // can present the dormant route as a subscription connection.
+  const [row] = joinProviderDirectory([], [{
+    provider: 'openai-codex', displayName: 'openai-codex', settingsNs: 'llm-pi-ai',
+    settingsPath: ['providers', 'openai-codex'], defaultBaseURL: 'https://chatgpt.com/backend-api',
+    nativeAuth: { env: [], oauth: true },
+  }])
+  expect(row?.nativeAuth).toEqual({ env: [], oauth: true })
+  expect(row?.defaultBaseURL).toBe('https://chatgpt.com/backend-api')
+  expect(row?.active).toBe(false)
+})
+
 it.each([false, true])('retains configuration diagnostics when the route is active: %s', (active) => {
   expect(joinProviderDirectory(active ? [{ id: 'openai', name: 'openai' }] : [], [{
     provider: 'openai', displayName: 'openai', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openai'],
@@ -109,6 +123,7 @@ const NAMESPACES = [
 
 function api(overrides: {
   accountAvailable?: boolean
+  accountProvider?: string
   providers?: () => Promise<RpcResponse<{ providers: typeof DIRECTORY }>>
   describeSettings?: () => Promise<RemoteAnswer<{ writable: boolean; hasDocument: boolean; namespaces: SettingsNamespaceView[] }>>
   describeCredentials?: (refs: readonly string[]) => Promise<RemoteAnswer<Record<string, unknown>>>
@@ -134,7 +149,7 @@ function api(overrides: {
   }
   const face = {
     models: { catalog: async () => remoteOk({ auxiliarySlots: [], groups: overrides.accountAvailable
-      ? [{ id: 'deepseek-account', models: [{ id: 'deepseek-flash' }] }] : [] }) },
+      ? [{ id: overrides.accountProvider ?? 'deepseek-account', models: [{ id: 'sample' }] }] : [] }) },
     llm: {
       listProviders: () => mapProviderBatch(rows => rows
         .filter(row => row.active)
@@ -670,6 +685,38 @@ it.each([false, true])('uses account availability without asking for an API key:
     expect(providerUsable(rows[0]!)).toBe(true)
   }
   expect(store.store.getSnapshot().namespaces.get('llm-deepseek-account')?.ns).toBe('llm-deepseek-account')
+  expect(seenRefs).toEqual([])
+})
+
+it.each([false, true])('keeps the desktop Claude sign-in route and only counts a connected account as usable: %s', async (accountAvailable) => {
+  const { ctx, mirror, seenRefs } = api({ accountAvailable, accountProvider: 'claude-code', providers: async () => ok({ providers: [{
+    provider: 'claude-code', displayName: 'Claude subscription', settingsNs: '', settingsPath: [], active: true,
+  }] }) })
+  const store = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  await store.load()
+  const rows = store.store.getSnapshot().rows
+  expect(rows).toHaveLength(1)
+  expect(providerUsable(rows[0]!)).toBe(accountAvailable)
+  expect(seenRefs).toEqual([])
+})
+
+it('keeps the Codex sign-in card available while requiring a usable subscription for onboarding', async () => {
+  const overrides = {
+    accountAvailable: false, accountProvider: 'openai-codex',
+    providers: async () => ok({ providers: [{
+      provider: 'openai-codex', displayName: 'Codex', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'openai-codex'], active: true, nativeAuth: { oauth: true, env: [] },
+    }] }),
+  }
+  const { ctx, mirror, seenRefs } = api(overrides)
+  const store = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  for (const available of [false, true, false]) {
+    overrides.accountAvailable = available
+    await store.load()
+    const rows = store.store.getSnapshot().rows
+    expect(rows).toHaveLength(1)
+    expect(providerUsable(rows[0]!)).toBe(available)
+  }
   expect(seenRefs).toEqual([])
 })
 

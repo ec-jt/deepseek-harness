@@ -75,6 +75,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+import { watchLiveShell } from './live-shell.ts'
 import { localQwenEnvironment, readLocalEndpoint } from './local-qwen.ts'
 
 let appImageWork = Promise.resolve()
@@ -292,6 +293,10 @@ function platformLoginUrl(authorizeUrl: string): string {
   return url.href
 }
 
+// Only the unattended test launcher opts out of keyboard focus. Interactive sessions stay selectable.
+const backgroundLiveWindow = process.platform === 'darwin' && !app.isPackaged
+  && !!process.env.DSH_DESKTOP_LIVE_HELPER && process.env.DSH_DESKTOP_LIVE_BACKGROUND === '1'
+
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
@@ -299,6 +304,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     minWidth: 520,
     minHeight: 600,
     show,
+    ...(primary && backgroundLiveWindow ? { focusable: false } : {}),
     ...(process.platform === 'linux' && primary ? { frame: false, autoHideMenuBar: true } : {}),
     ...(process.platform === 'win32' && primary ? {
       backgroundColor: chromeFallbackFill(),
@@ -327,6 +333,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       sandbox: true,
       webSecurity: true,
       webviewTag: primary,
+      // Native window captures need fresh frames even when another editor covers the live workspace.
+      ...(!app.isPackaged && primary && process.env.DSH_DESKTOP_LIVE_HELPER ? { backgroundThrottling: false } : {}),
       devTools: true,
     },
   })
@@ -423,10 +431,16 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 
 async function main(): Promise<void> {
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
-  const localQwen = app.isPackaged && process.platform === 'darwin' && typeof manifest === 'object'
+  const liveHelper = !app.isPackaged && process.platform === 'darwin' ? process.env.DSH_DESKTOP_LIVE_HELPER : undefined
+  const liveWorkspace = liveHelper ? join(app.getAppPath(), '..', '..') : undefined
+  const localQwen = !!liveWorkspace || app.isPackaged && process.platform === 'darwin' && typeof manifest === 'object'
     && manifest !== null && 'dshLocalQwen' in manifest && manifest.dshLocalQwen === true
   const localHome = join(app.getPath('userData'), 'qwen-local')
-  const endpoint = localQwen ? await readLocalEndpoint(localHome) : undefined
+  const settingsHome = liveWorkspace ? join(app.getPath('appData'), 'DeepSeek Harness', 'qwen-local') : localHome
+  const updateSmoke = localQwen && app.isPackaged && process.env.DSH_LOCAL_UPDATE_SMOKE === '1'
+    && app.commandLine.getSwitchValue('user-data-dir') === join(app.getPath('home'), 'Probe')
+    && app.getPath('userData') === join(app.getPath('home'), 'Probe')
+  const endpoint = localQwen ? await readLocalEndpoint(settingsHome) : undefined
   if (localQwen) process.env.DSH_HOME = localHome
   const defaultChannel = typeof manifest === 'object' && manifest !== null
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
@@ -456,6 +470,7 @@ async function main(): Promise<void> {
   const prepareHostEnvironment = async (): Promise<void> => {
     const environment = await loginShell
     hostEnvironment = endpoint ? localQwenEnvironment(environment, process.resourcesPath, endpoint) : environment
+    if (liveHelper) hostEnvironment.DSH_LOCAL_MAC_HELPER = liveHelper
   }
   let quitting = false
   let startup: Promise<void> | undefined
@@ -599,6 +614,7 @@ async function main(): Promise<void> {
       inspectPort: developmentHostInspectPort(development),
       environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
       localQwen,
+      ...(liveWorkspace ? { liveWorkspace } : {}),
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
@@ -688,6 +704,7 @@ async function main(): Promise<void> {
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
+      liveInjections: () => host.liveInjections(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
     }
   }, (state) => {
@@ -886,6 +903,15 @@ async function main(): Promise<void> {
     window.once('closed', () => { resolve() })
   })
 
+  if (liveWorkspace) {
+    const dispose = watchLiveShell(join(liveWorkspace, 'apps/web/dist/index.html'), () => {
+      const current = currentMainWindow()
+      if (isQuitting() || !current || current.isDestroyed() || !current.webContents.getURL().startsWith('dsh-app://app/')) return
+      console.log('Harness Dev: refreshing the rebuilt web shell')
+      current.webContents.reloadIgnoringCache()
+    })
+    app.once('will-quit', dispose)
+  }
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url)
     // Shell-owned documents live in the application bundle and never pass through the Host.
@@ -915,7 +941,11 @@ async function main(): Promise<void> {
     assertDesktopSender(event, ['app'])
     await startup
     if (backend.host === undefined || hostUrl === undefined) throw new Error('Desktop Host is unavailable')
-    return { injections, streamBaseUrl: new URL(hostUrl).origin }
+    // The Host retains only one previous batch. A live renderer can reload after many rebuilds.
+    const host = backend.host
+    const current = liveWorkspace ? await host.liveInjections() : injections
+    if (host !== backend.host) throw new Error('Desktop Host changed during boot')
+    return { injections: current, streamBaseUrl: new URL(hostUrl).origin }
   })
 
   ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown) => {
@@ -1362,7 +1392,8 @@ async function main(): Promise<void> {
     { type: 'separator' },
     ...development ? [
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },
-      { label: currentDesktopLocale().messages.restartAppHostMenu, click: () => {
+      // A self-relaunch would detach the new app from the live build supervisor.
+      { label: currentDesktopLocale().messages.restartAppHostMenu, enabled: !liveWorkspace, click: () => {
         if (quitting) return
         app.relaunch({ args: relaunchArguments(process.argv) })
         quitWithoutConfirmation()
@@ -1540,6 +1571,10 @@ async function main(): Promise<void> {
   }
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true)
+    if (backgroundLiveWindow) {
+      // A window being occluded must not require a foreground transition to test it.
+      window.setAlwaysOnTop(true, 'normal', -1)
+    }
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
@@ -1602,8 +1637,27 @@ async function main(): Promise<void> {
     const window = mainWindow ?? createMainWindow()
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
+    if (updateSmoke) {
+      // The renderer awaits startup in DESKTOP_IPC.boot. Return now so it can load its plugins.
+      void window.webContents.executeJavaScript(`new Promise(resolve => {
+        function check() {
+          if (document.querySelector('[data-composer-input][contenteditable="true"]') &&
+            document.querySelector('button [data-provider-id="qwen-local"][data-model-id="qwen4"]')) {
+            observer.disconnect()
+            resolve(true)
+          }
+        }
+        const observer = new MutationObserver(check)
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true })
+        check()
+      })`).then((ready: unknown) => {
+        if (ready === true) process.stdout.write('DSH_LOCAL_UPDATE_READY\n')
+        app.quit()
+      }).catch((error: unknown) => { reportFatal(error, 'web-boot') })
+      return
+    }
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
-    if (activate) window.show()
+    if (activate && !backgroundLiveWindow) window.show()
     else window.showInactive()
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
@@ -1618,7 +1672,7 @@ async function main(): Promise<void> {
       window.moveTop()
       window.focus()
     }
-    if (activate && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
+    if (activate && !backgroundLiveWindow && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
       window.webContents.openDevTools({ mode: 'detach' })
     }
   }
@@ -1851,7 +1905,7 @@ async function main(): Promise<void> {
   // Window lifecycle callbacks run while backend startup is pending.
   if (isQuitting()) return
   const window = currentMainWindow()
-  if (window !== undefined && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
+  if (window !== undefined && !backgroundLiveWindow && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
     window.webContents.openDevTools({ mode: 'detach' })
   }
   publishUpdate(updateState)

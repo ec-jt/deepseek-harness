@@ -202,9 +202,16 @@ describe('completed tool-call arguments through the public runtime', () => {
     expect(server.requests).toHaveLength(1)
   })
 
-  it('retries malformed completed arguments under the default retry codes and completes the turn', async () => {
+  it.each([
+    ['malformed completed arguments', completionsEvents('{"tasks": [{"id": "probe"')],
+    ['a Qwen4 parser rejection before tool dispatch', [
+      JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content: 'Preparing the action' }, finish_reason: null }] }),
+      JSON.stringify({ error: { message: 'Malformed Qwen4 tool call: text outside a parameter', type: 'malformed_tool_call' } }),
+      '[DONE]',
+    ]],
+  ] as const)('retries %s under the default retry codes and executes only once', async (_label, failedAttempt) => {
     const server = await mockServer([
-      { events: completionsEvents('{"tasks": [{"id": "probe"') },
+      { events: [...failedAttempt] },
       { events: completionsEvents('{}') },
       { events: [
         JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content: 'counted once' }, finish_reason: null }] }),

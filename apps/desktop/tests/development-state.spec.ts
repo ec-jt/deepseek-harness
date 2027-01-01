@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { prepareDevelopmentState } from '../scripts/development-state.ts'
+import { prepareDevelopmentState, reserveLiveCheckout } from '../scripts/development-state.ts'
 
 const filesystem = vi.hoisted(() => ({ crossDevice: false, failCopy: false }))
 vi.mock('node:fs', async (importOriginal) => {
@@ -39,6 +39,16 @@ function write(path: string, text: string): void {
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, text)
 }
+
+it.skipIf(process.platform !== 'darwin')('blocks overlapping live builds and allows a restart after release or a stale lock', () => {
+  const { root } = fixture()
+  const release = reserveLiveCheckout(root)
+  expect(() => reserveLiveCheckout(root)).toThrow('already running')
+  release()
+  symlinkSync('99999999', join(root, '.desktop-dev', 'live.lock'))
+  reserveLiveCheckout(root)()
+  reserveLiveCheckout(root)()
+})
 
 it('uses the default home without local development state', () => {
   const { root, home, userData } = fixture()

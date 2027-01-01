@@ -32,3 +32,31 @@ index 433aa30..f79885f 100644
                      };
                  });
              }
+diff --git a/dist/auth/oauth/openai-codex.js b/dist/auth/oauth/openai-codex.js
+index 34d509de..a6f9c191 100644
+--- a/dist/auth/oauth/openai-codex.js
++++ b/dist/auth/oauth/openai-codex.js
+@@ -103,6 +103,7 @@ async function readTokenResponse(response, operation) {
+         access: json.access_token,
+         refresh: json.refresh_token,
+         expires: Date.now() + json.expires_in * 1000,
++        ...(json.id_token ? { idToken: json.id_token } : {}),
+     };
+ }
+ async function exchangeAuthorizationCode(code, verifier, redirectUri, signal) {
+@@ -249,12 +250,15 @@ function credentialsFromToken(token) {
+     if (!accountId) {
+         throw new Error("Failed to extract accountId from token");
+     }
++    const idPayload = token.idToken ? decodeJwt(token.idToken) : null;
++    const email = typeof idPayload?.email === "string" && idPayload.email.length > 0 ? idPayload.email : undefined;
+     return {
+         type: "oauth",
+         access: token.access,
+         refresh: token.refresh,
+         expires: token.expires,
+         accountId,
++        ...(email ? { email } : {}),
+     };
+ }
+ async function exchangeAuthorizationCodeForCredentials(code, verifier, redirectUri, signal) {

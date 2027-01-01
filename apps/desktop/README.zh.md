@@ -195,6 +195,12 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 ## 开发
 
+在 Apple 芯片 Mac 上，从仓库根目录运行 `pnpm run dev:desktop:live` 即可打开 **Harness Dev**。它使用 Qwen 和 macOS 原生辅助程序，并将当前仓库作为初始工作区。启动时读取一次已安装应用的 `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json`。会话和偏好设置默认保存在 `apps/desktop/.desktop-dev/live-user-data`。辅助程序需要辅助功能和屏幕录制权限。请在出现提示时允许访问 Harness Dev，并在编程任务中允许编辑工作区。
+
+可以让 Qwen 查看自己的窗口，编辑 `packages/client` 下的 UI 插件，再通过原生操作链和截图检查结果。插件更改会就地热重载。修改 `apps/web` 共享外壳后，构建成功时窗口会自动刷新。运行其他构建前，按 Cmd+Q 退出以停止监听。后续开发 UI 时可运行 `pnpm run dev:desktop:live --skip-build`。如果修改了主进程、预加载脚本或 Host，请退出并重新运行完整命令。
+
+原生操作链按窗口当前的层级执行，不会主动请求激活 Harness Dev。请让窗口在当前桌面上保持打开，其他窗口可以覆盖它。在 macOS 上进行无人值守测试时，请在启动实时开发前设置 `DSH_DESKTOP_LIVE_BACKGROUND=1` 并指定独立的 `DSH_DESKTOP_USER_DATA_DIR`。仅无人值守测试窗口在普通窗口下方打开且不接受键盘焦点。测试模式不会自动打开开发者工具，也不允许在操作链中使用键盘输入。在启动终端按 Ctrl+C 即可退出。
+
 开发环境应用菜单提供“刷新页面”（macOS 为 Cmd+R，其他平台为 Ctrl+R）和“重启应用与 Host”。重启会等待 Host 关闭，再重新启动 Electron 和新的 Host；这两项操作都不会重新构建源码。
 
 `dev:desktop` 会构建当前 Host、客户端 bundle、Web 前端和 Electron 壳，把已构建的 CLI 包、私有 Desktop Host 包及其 workspace 依赖投影为一次性桌面 npm 项目，然后直接启动 Electron；这条路径不从 npm 解析 dsh：
@@ -239,11 +245,13 @@ Desktop 在 Host 启动后、打开工作区前检查模型 API Key 引用是否
 
 ## 打包
 
+在 Apple 芯片的 Mac 上进行本地自更新时，先完成编辑，再从仓库根目录运行 `pnpm run update:local --background --install`。省略 `--install` 时只构建和测试。用 `pnpm run update:local --status` 查看进度和备份路径。后台进程运行相关测试，打包当前工作区，验证签名，再用临时配置启动应用并检查输入框和模型选择器。随后它请求正常退出应用，交换已安装的本地应用与候选版本，再次进行隔离检查。若检查失败，它会恢复原版本。正式应用和开发版各自保留独立配置。Homebrew 仍记录上次发布的版本，升级时可能覆盖本地构建。
+
 本分支提供可选的 Apple 芯片版本。安装工作区依赖和 Xcode 后，在仓库根目录运行 `node apps/desktop/local-qwen/build.mjs`。脚本构建原生辅助程序，并输出使用临时签名的应用和未经 Apple 公证的 DMG 路径。将 DeepSeek Harness 拖入“应用程序”。此版本与上游使用相同的应用名称和包标识符，替换前请备份已有安装。
 
 该版本跳过 DeepSeek 登录，并停用遥测、会话上传、插件清单上报和远程配置。默认将提示词、工具结果和请求的截图发送至 `http://127.0.0.1:8000/v1` 上的 `qwen4` 模型。请另行运行支持图片并兼容 OpenAI 接口的服务。客户端声明上下文长度为 1,048,576 个词元，并使用占位 API 密钥 `local`。要指定服务器，请将 `{"baseURL":"http://127.0.0.1:8000/v1","model":"test-model"}` 中的值替换为实际配置，保存至 `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json` 并重启。请使用 HTTP 或 HTTPS，以及回环地址或 Tailscale 网络中的 IPv4 地址。删除此文件可恢复默认值。退出应用后删除整个 `qwen-local` 文件夹可清除本地会话、附件和设置。
 
-打开“插件 → 电脑操作”，为 DSH Computer Use Dev 请求辅助功能和屏幕录制权限。请逐个授权目标应用。内置的 `cua_run_code` 扩展提供 `cua.checkPermissions()` 和 `cua.chain(win, actions, app)`，支持最多 16 个操作，截图须放在最后。对 Harness 自身执行包含键盘输入的操作时，辅助程序会在点击以获取焦点之前将其置于前台。向其他服务器共享截图前请检查截图内容。
+打开“插件 → 电脑操作”，为 DSH Computer Use Dev 请求辅助功能和屏幕录制权限。请逐个授权目标应用。内置的 `cua_run_code` 扩展提供 `cua.checkPermissions()` 和 `cua.chain(win, actions, app)`，支持最多 16 个操作，截图须放在最后。操作链会将操作发送给选定的窗口，不会主动请求激活应用。在 macOS 上，请先获取最新快照，再使用元素 ID 单击控件，以调用其默认辅助功能操作。若控件没有默认操作，操作链会停止。请检查截图和窗口状态，再根据截图像素选择指针目标。键盘操作会发送给应用，输入前请确认目标输入框已获得焦点。向其他服务器共享截图前请检查截图内容。
 
 <a id="release-versions"></a>
 <a id="upload-updates"></a>

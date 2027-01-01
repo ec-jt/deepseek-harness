@@ -41,6 +41,8 @@ const { stdout, stderr } = await runNativeCommand('osascript', ['-e', script], s
 
 退出码为 0 时，调用解析为捕获到的 stdout 与 stderr。任何失败都会以错误拒绝，错误附带退出 `code` 与两路已捕获输出，因此调用方无需重跑命令即可区分工具缺失（`ENOENT`）、取消（`ABORT_ERR`）与真实的命令失败。必填的第四个参数 `window: 'hidden' | 'visible'` 控制 Windows 启动时的窗口可见性，在其他平台不生效。后台命令传入 `'hidden'`，GUI 启动程序传入 `'visible'`。路径打开器为 Explorer 选择 `'visible'`，包括 WSL 转交和文件选中操作，因为隐藏 Explorer 也会隐藏它的文件夹窗口。
 
+本地 macOS 桌面宿主通过 `claudeCodeCommand()` 在受限环境中使用专用的 Claude Code 配置。`claudeCodeStatus()` 只返回 `connected`、`signed-out` 或 `unavailable`。仅使用第一方 Claude 账号登录才能启用这一通道。
+
 ### 启动独立的桌面应用
 
 需要在 Host 退出后继续运行的本机应用可通过 `launchDetached(command, args, options)` 启动。调用方在启动时传入清理过的 `baseEnv`。启动器忽略大小写移除继承的 `ELECTRON_RUN_AS_NODE`，再应用 `env` 中显式指定的变量。在 Windows 上可用 `windowsHide: true` 隐藏启动器窗口。

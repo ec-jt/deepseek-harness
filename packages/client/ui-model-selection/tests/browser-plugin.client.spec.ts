@@ -371,6 +371,74 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
+  it('refreshes Codex on sign-in and sign-out and lets the same session switch back to Qwen', async () => {
+    const b = await bench('en')
+    try {
+      const qwen = { provider: 'qwen-local', model: 'local-test' }
+      const codex = { provider: 'openai-codex', model: 'subscription-test' }
+      const local = { id: qwen.provider, name: 'Qwen', models: [{ id: qwen.model, name: 'Local', description: '' }] }
+      const subscription = { id: codex.provider, name: 'Codex', models: [{ id: codex.model, name: 'Test', description: '' }] }
+      b.setHostCurrent(qwen)
+      b.setGroups([local])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('s1')
+      const face = b.seat().inject!(sid('s1'))
+      const options = () => b.popup().options(projection('s1'), new AbortController().signal)
+      expect((await options()).map(option => option.group?.name)).toEqual([qwen.provider])
+      b.setGroups([local, subscription])
+      b.remote.emit('credentials/record-updated', ['llm-pi-ai/openai-codex'])
+      expect((await options()).map(option => option.group?.name)).toEqual([qwen.provider, codex.provider])
+      expect(face.directory.getSnapshot().current).toEqual(qwen)
+      expect(await face.select(codex)).toMatchObject({ ok: true })
+      expect(b.hostCurrent()).toEqual(codex)
+      expect(await face.select(qwen)).toMatchObject({ ok: true })
+      b.setGroups([local])
+      b.remote.emit('credentials/record-updated', ['llm-pi-ai/openai-codex'])
+      expect((await options()).map(option => option.group?.name)).toEqual([qwen.provider])
+      expect(face.directory.getSnapshot().current).toEqual(qwen)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('switches from Qwen to both primary Claude models and back in one session', async () => {
+    const b = await bench('en')
+    try {
+      const qwen = { provider: 'qwen-local', model: 'local-test' }
+      const local = { id: qwen.provider, name: 'Local Qwen', models: [{ id: qwen.model, name: 'Local', description: '' }] }
+      const subscription = {
+        id: 'claude-code', name: 'Claude subscription',
+        models: [
+          { id: 'opus', name: 'Claude Opus', description: '' },
+          { id: 'sonnet', name: 'Claude Sonnet', description: '' },
+        ],
+      }
+      b.setHostCurrent(qwen)
+      b.setGroups([local])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('s1')
+      const face = b.seat().inject!(sid('s1'))
+      const options = () => b.popup().options(projection('s1'), new AbortController().signal)
+      expect(await options()).toHaveLength(1)
+      b.setGroups([local, subscription])
+      b.remote.emit('llm/models-updated', ['claude-code'])
+      expect((await options()).map(option => option.group?.name)).toEqual(['qwen-local', 'claude-code', 'claude-code'])
+      expect(face.directory.getSnapshot().current).toEqual(qwen)
+      for (const model of ['opus', 'sonnet']) {
+        const next = { provider: 'claude-code', model }
+        expect(await face.select(next)).toMatchObject({ ok: true })
+        expect(b.hostCurrent()).toEqual(next)
+      }
+      expect(await face.select(qwen)).toMatchObject({ ok: true })
+      b.setGroups([local])
+      b.remote.emit('llm/models-updated', ['claude-code'])
+      expect((await options()).map(option => option.group?.name)).toEqual(['qwen-local'])
+      expect(b.hostCurrent()).toEqual(qwen)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('removes account models from the picker after sign-out', async () => {
     const b = await bench('en')
     try {

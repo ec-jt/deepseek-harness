@@ -10,8 +10,9 @@ import type { DesktopRelease } from '../src/release.ts'
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
-import { prepareDevelopmentState } from './development-state.ts'
+import { prepareDevelopmentState, reserveLiveCheckout } from './development-state.ts'
 import { nativeBuildEnvironment } from './native-package-builds.mjs'
+import { cachedElectron, liveHelper, runLiveDesktop } from './live-development.ts'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
@@ -58,24 +59,33 @@ async function runPackageScript(script: string, cwd: string): Promise<void> {
   await run(process.execPath, [packageManager, 'run', script], cwd)
 }
 
-async function launchElectron(): Promise<void> {
-  const require = createRequire(import.meta.url)
-  const electron: unknown = require('electron')
-  if (typeof electron !== 'string') throw new Error('desktop development: electron executable is unavailable')
+async function launchElectron(electron: string, live: boolean): Promise<void> {
   const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', 9229)
   const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', 9222)
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
-  const { home, userData } = prepareDevelopmentState(APP_ROOT)
+  const liveData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR || join(APP_ROOT, '.desktop-dev', 'live-user-data'))
+  const { home, userData } = live ? { home: join(liveData, 'qwen-local'), userData: liveData } : prepareDevelopmentState(APP_ROOT)
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     DSH_HOME: home,
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? developmentRuntimeDirectory(),
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
-    DSH_DESKTOP_OPEN_DEVTOOLS: process.env.DSH_DESKTOP_OPEN_DEVTOOLS ?? '1',
+    DSH_DESKTOP_OPEN_DEVTOOLS: process.env.DSH_DESKTOP_OPEN_DEVTOOLS ?? (live ? '0' : '1'),
     ELECTRON_ENABLE_LOGGING: process.env.ELECTRON_ENABLE_LOGGING ?? '1',
   }
   console.log(`desktop development: DSH_HOME=${home}`)
   console.log(`desktop development: userData=${userData}`)
+  if (live) {
+    const helper = liveHelper(join(REPOSITORY_ROOT, 'packages/computer-use/cua-macos/native/.build/prepared', process.arch))
+    const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: join(BUILD_ROOT, 'live'),
+      home, userData, mainPort, rendererPort, hostPort, live, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
+    console.log('Harness Dev: watching the UI in this checkout. Quit the development app to stop watching.')
+    await runLiveDesktop(REPOSITORY_ROOT, executable, userData, {
+      ...environment, DSH_DESKTOP_HOST_INSPECT_PORT: '', DSH_DESKTOP_DEV_APP: '0',
+      DSH_DESKTOP_LIVE_HELPER: helper, DSH_DESKTOP_DSH_DIR: join(BUILD_ROOT, 'live-project'),
+    })
+    return
+  }
   console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
   if (process.platform === 'darwin') {
     const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,
@@ -92,8 +102,21 @@ async function launchElectron(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean', default: false } } })
-  if (!values['skip-build']) {
+  const { values } = parseArgs({ options: {
+    'skip-build': { type: 'boolean', default: false }, live: { type: 'boolean', default: false },
+  } })
+  const live = values.live
+  if (live && (process.platform !== 'darwin' || process.arch !== 'arm64')) throw new Error('Live Qwen requires an Apple Silicon Mac')
+  const release = live ? reserveLiveCheckout(APP_ROOT) : undefined
+  try {
+    await develop(live, values['skip-build'])
+  } finally {
+    release?.()
+  }
+}
+
+async function develop(live: boolean, skipBuild: boolean): Promise<void> {
+  if (!skipBuild) {
     await runPackageScript('build:artifacts', REPOSITORY_ROOT)
     await runPackageScript('build', APP_ROOT)
     // Without a C++ toolchain, development uses the consumers' unavailable-addon fallbacks.
@@ -117,26 +140,31 @@ async function main(): Promise<void> {
   ]) {
     if (!existsSync(path)) throw new Error(`desktop development: missing built artifact ${path}`)
   }
+  const prepared = live ? cachedElectron(APP_ROOT) : undefined
+  const electron: unknown = prepared ?? createRequire(import.meta.url)('electron')
+  if (typeof electron !== 'string') throw new Error('desktop development: electron executable is unavailable')
   const version = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
   const pnpmVersion = packageVersion(join(APP_ROOT, 'node_modules', 'pnpm', 'package.json'), 'pnpm package')
   const release: DesktopRelease = {
     schemaVersion: 1,
     version,
     hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
-    nodeVersion: execFileSync(createRequire(import.meta.url)('electron') as string, ['-p', 'process.versions.node'],
+    nodeVersion: execFileSync(electron, ['-p', 'process.versions.node'],
       { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).trim(),
     pnpmVersion,
   }
   prepareDevelopmentProject({
-    projectDir: join(DEVELOPMENT_ROOT, 'project'),
+    projectDir: live ? join(BUILD_ROOT, 'live-project') : join(DEVELOPMENT_ROOT, 'project'),
     cliDir: join(REPOSITORY_ROOT, 'apps', 'cli'),
     hostDir: join(REPOSITORY_ROOT, 'apps', 'desktop-host'),
     dependencyDir: join(REPOSITORY_ROOT, 'node_modules', '.pnpm', 'node_modules'),
     release,
     target: resolveDesktopBuildTarget(),
   })
-  await preparePrimaryRuntime()
-  await launchElectron()
+  if (!live || !skipBuild || !existsSync(join(developmentRuntimeDirectory(), 'runtime.json'))) {
+    await preparePrimaryRuntime()
+  }
+  await launchElectron(electron, live)
 }
 
 await main().catch((error: unknown) => {

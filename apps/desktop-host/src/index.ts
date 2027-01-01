@@ -1,6 +1,7 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
 import { delimiter, isAbsolute, join } from 'node:path'
+import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
@@ -13,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import { localDragResource } from './file-drag.ts'
 import * as sharedTexture from './shared-texture.ts'
+import * as claudeCode from './claude-code.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
@@ -46,8 +48,23 @@ async function main(): Promise<void> {
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' }, 'local-qwen': { type: 'boolean' } },
+    options: { 'frame-receiver-path': { type: 'string' }, 'local-qwen': { type: 'boolean' },
+      'live-workspace': { type: 'string' } },
   })
+  const liveWorkspace = values['live-workspace']
+  if (liveWorkspace && (!isAbsolute(liveWorkspace) || !values['local-qwen'])) throw new Error('Live Qwen needs an absolute workspace')
+  const overlayRoot = liveWorkspace ? join(liveWorkspace, 'apps/desktop') : join(runtimeDir, '..', '..')
+  // Ignore any caller-provided path. Only the official binary installed beside this SDK is trusted.
+  delete process.env.DSH_DESKTOP_CLAUDE_CODE
+  if (values['local-qwen'] && process.platform === 'darwin') {
+    try {
+      const sdk = createRequire(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'))
+      const executable = sdk.resolve(`@anthropic-ai/claude-agent-sdk-darwin-${process.arch}/claude`)
+      process.env.DSH_DESKTOP_CLAUDE_CODE = executable.replace('/Contents/Resources/app.asar/', '/Contents/Resources/app.asar.unpacked/')
+    } catch (_missingOptionalBinary) {
+      console.warn('Claude Code is unavailable. Reinstall the local Desktop build to restore it.')
+    }
+  }
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
   // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
@@ -59,7 +76,7 @@ async function main(): Promise<void> {
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: values['local-qwen'] ? [join(runtimeDir, '..', '..', 'local-qwen', 'desktop.patch.yml')] : [],
+    patchFiles: values['local-qwen'] ? [join(overlayRoot, 'local-qwen', 'desktop.patch.yml')] : [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {
@@ -77,6 +94,7 @@ async function main(): Promise<void> {
   const dragReads = new Map<number, AbortController>()
   const dragTasks = new Set<Promise<void>>()
   const control: {
+    liveInjections?: () => readonly unknown[]
     updateTasks?: ReturnType<typeof installDesktopUpdateTaskControl>
     quitInspection?: ReturnType<typeof installDesktopQuitInspection>
   } = {}
@@ -95,6 +113,19 @@ async function main(): Promise<void> {
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
+    if (message.type === 'live-injections' && liveWorkspace) {
+      if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
+      const { requestId } = message
+      void (async () => {
+        try {
+          if (stopping || !control.liveInjections) throw new Error('Live Host is unavailable')
+          await send({ type: 'live-injections', requestId, injections: control.liveInjections() })
+        } catch (error) {
+          await send({ type: 'live-injections', requestId, injections: [], error: error instanceof Error ? error.message : String(error) })
+        }
+      })().catch((error: unknown) => { console.error(error) })
+      return
+    }
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return
@@ -160,11 +191,13 @@ async function main(): Promise<void> {
     authentication.signal.removeEventListener('abort', onAuthenticationEnd)
     authentication.dispose()
   }, 'desktop-host: authentication channel')
+  if (liveWorkspace) await ctx.workspaceRegistry.initializeDefault(() => Promise.resolve(liveWorkspace))
   installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
   if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
   await ctx.plugin(sharedTexture)
+  if (values['local-qwen'] && process.platform === 'darwin') await ctx.plugin(claudeCode).await()
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
@@ -175,7 +208,9 @@ async function main(): Promise<void> {
   })
   if ('rejection' in admission) throw new Error('Desktop authentication provider did not accept its startup credential')
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
-  const injections = ctx.webServer.collectIndexInjections(admission.peer)
+  const collect = (): readonly unknown[] => ctx.webServer.collectIndexInjections(admission.peer)
+  if (liveWorkspace) control.liveInjections = collect
+  const injections = collect()
   if (!canPublish()) return
   process.send?.({ type: 'ready', url, injections }, (error) => { if (error !== null) console.error(error) })
 }

@@ -3089,6 +3089,12 @@ export interface PiAiProviderProfile {
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
+   * A user-set display label for a subscription connection's account card. It
+   * names the signed-in account in Settings → Models and overrides the account's
+   * email there; it is display-only and never affects routing or requests.
+   */
+  accountLabel?: string
+  /**
    * Wire protocol every model on this route speaks. Omission keeps each
    * installed catalog model's own protocol, which is why a catalog route needs
    * no protocol at all; a route the catalog does not ship must name one.

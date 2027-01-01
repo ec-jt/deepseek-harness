@@ -8,6 +8,9 @@
     "src"
   ],
   "references": [
+    { "path": "../../packages/attachment/attachment" },
+    { "path": "../../packages/llm/llm" },
+    { "path": "../../packages/util/native-command" },
     { "path": "../../packages/boot/remote-config" },
     { "path": "../../packages/host/authentication-desktop" },
     { "path": "../../vendor/cordis" },

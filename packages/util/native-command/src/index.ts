@@ -5,6 +5,7 @@
 
 export { launchDetached, type DetachedLaunchOptions } from './detached.ts'
 export { runNativeCommand } from './runner.ts'
+export { claudeCodeCommand, claudeCodeStatus } from './claude-code.ts'
 export { isWsl } from './host-environment.ts'
 export type { HostEnvironmentFacts } from './host-environment.ts'
 export type { NativeCommandRunner } from './runner.ts'

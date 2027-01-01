@@ -195,6 +195,12 @@ macOS and Linux GUI launches inherit only the session manager's environment, wit
 
 ## Develop
 
+On Apple Silicon Macs, run `pnpm run dev:desktop:live` from the checkout root to open **Harness Dev** with Qwen, the native Mac helper and this checkout as its initial workspace. It reads the installed app’s `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json` once at launch. Sessions and preferences stay in `apps/desktop/.desktop-dev/live-user-data` by default. The helper needs Accessibility and Screen Recording. Approve access to Harness Dev when prompted and allow workspace edits for coding tasks.
+
+Ask Qwen to inspect its own window, edit a UI plugin in `packages/client`, then use a native action chain and screenshots to check the result. Plugin changes reload in place. Changes to the shared `apps/web` shell refresh the window after a successful rebuild. Quit with Cmd+Q to stop the watchers before running other builds. For subsequent UI sessions use `pnpm run dev:desktop:live --skip-build`. After changing the main process, preload or Host, quit and run the full command again.
+
+Native action chains work at the window’s current depth without requesting activation. Keep its window open on the current desktop. Other windows can cover it. For unattended tests on macOS, set `DSH_DESKTOP_LIVE_BACKGROUND=1` before starting live development with a separate `DSH_DESKTOP_USER_DATA_DIR`. Only this unattended window opens below ordinary windows and declines keyboard focus. This test mode suppresses automatic DevTools and disables keyboard batches. Stop this mode with Ctrl+C in the launcher terminal.
+
 The development application menu offers Reload Page (Cmd+R on macOS, Ctrl+R elsewhere) and Restart App and Host. Restart waits for Host shutdown before relaunching Electron and starting a new Host; neither action rebuilds source files.
 
 `dev:desktop` builds the current Host, client bundles, Web frontend, and Electron shell, projects the built CLI and private Desktop Host packages with their workspace dependencies into a disposable desktop npm project, and launches Electron without resolving dsh from npm:
@@ -239,11 +245,13 @@ The welcome window follows system appearance with the design’s Platform light/
 
 ## Package
 
+For a local Apple Silicon self-update, finish editing and run `pnpm run update:local --background --install` from the checkout. Without `--install`, it only builds and tests. Check `pnpm run update:local --status` for progress and the backup path. The worker runs focused tests, packages the current checkout, verifies signatures and starts a disposable profile to check the composer and model picker. It requests a normal quit, swaps the installed local app with the candidate, repeats the isolated check and restores the previous app if that check fails. The installed profile stays separate from Dev. Homebrew still tracks its last release and can replace a local build.
+
 This fork includes an optional Apple Silicon build. Run `node apps/desktop/local-qwen/build.mjs` from the repository root with the workspace dependencies and Xcode installed. The script builds the native helper and prints the path to an ad hoc signed app and its unnotarized DMG. Drag DeepSeek Harness into Applications. This build uses the same app name and bundle ID as upstream. Keep a copy of an existing installation before replacing it.
 
 This build skips DeepSeek sign-in and disables telemetry, session uploads, plugin inventory reporting and remote configuration. By default it sends prompts, tool results and requested screenshots to model `qwen4` at `http://127.0.0.1:8000/v1`. Run an image-capable OpenAI-compatible server separately. The client advertises a 1,048,576-token context and uses the placeholder API key `local`. To select your server, save `{"baseURL":"http://127.0.0.1:8000/v1","model":"test-model"}` with your values in `~/Library/Application Support/DeepSeek Harness/qwen-local/endpoint.json` and restart. Use HTTP or HTTPS with loopback or a tailnet IPv4 address. Removing the file restores the defaults. Quit the app and remove the entire `qwen-local` folder to delete its local sessions, attachments and settings.
 
-Open Plugins → Computer use to request Accessibility and Screen Recording for DSH Computer Use Dev. Approve target apps individually. The bundled `cua_run_code` extension supports `cua.checkPermissions()` and `cua.chain(win, actions, app)` with up to 16 actions and a final screenshot. Keyboard batches targeting Harness bring it forward before the focus click. Review captured content before sharing it with another server.
+Open Plugins → Computer use to request Accessibility and Screen Recording for DSH Computer Use Dev. Approve target apps individually. The bundled `cua_run_code` extension supports `cua.checkPermissions()` and `cua.chain(win, actions, app)` with up to 16 actions and a final screenshot. The chain targets the selected window without requesting activation. On macOS, take a fresh snapshot and use a single click with an element ID to invoke the control’s default accessibility action. If it has none, the batch stops. Check the screenshot and window state before choosing a pointer target in screenshot pixels. Keyboard actions address the app, so verify the intended field has focus before typing. Review captured content before sharing it with another server.
 
 <a id="release-versions"></a>
 <a id="upload-updates"></a>

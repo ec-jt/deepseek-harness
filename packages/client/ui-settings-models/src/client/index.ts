@@ -29,6 +29,8 @@ import type { WelcomeNoticeInjected } from './WelcomeNotice.tsx'
 import { WelcomeNoticeStore } from './welcome-store.ts'
 import { ModelsSettingsStore } from './store.ts'
 import { createModelsOperations } from './operations.ts'
+import { createProviderConnection } from './provider-connection.ts'
+import { createClaudeSubscription } from './claude-subscription.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
 import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
@@ -73,7 +75,7 @@ export function refreshIfLoaded(controller: ModelsSettingsStore): void {
  */
 export const inject = [
   'slots', 'locale', 'remote', 'remote:credentials', 'remote:llm', 'remote:settings', 'remote:models',
-  'configForms', 'settingsSchema',
+  'remote:providerConnections', 'remote:claudeSubscription', 'configForms', 'settingsSchema',
 ]
 
 /**
@@ -97,6 +99,12 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   // own `inject`; the cards receive callbacks and never a context.
   const operations = createModelsOperations(ctx)
   const controller = new ModelsSettingsStore(ctx, schema, ctx.configForms.describe())
+  // The ChatGPT subscription connection controller opens its watch stream only when
+  // a surface observes it, so building it here never touches the wire.
+  const providerConnection = createProviderConnection(ctx)
+  ctx.effect(() => () => { providerConnection.dispose() }, 'ui-settings-models: provider connection lifetime')
+  // The card starts browser authorization only on an explicit sign-in action.
+  const claudeSubscription = createClaudeSubscription(ctx)
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
@@ -106,6 +114,8 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     operations,
     schema,
     t,
+    providerConnection,
+    claudeSubscription,
   })
   ctx.inject(['modelDirectories'], (child) => {
     const settings = child.configForms.describe()

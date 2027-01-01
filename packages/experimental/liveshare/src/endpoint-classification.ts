@@ -123,6 +123,18 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'credentials/describe': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/set': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/unset': 'owner-only', // owner credentials; secrets never reach a reader
+  'providerConnections/status': 'owner-only',
+  'providerConnections/begin': 'owner-only',
+  'providerConnections/cancel': 'owner-only',
+  'providerConnections/signOut': 'owner-only',
+  'providerConnections/setLabel': 'owner-only', // owner writes the account's custom display label
+  'providerConnections/watch': 'owner-only', // sign-in notices can include a one-time code
+  // Official Claude Code subscription sign-in: account mutations and their
+  // redacted state are owner-only; no credential or raw CLI output crosses.
+  'claudeSubscription/status': 'owner-only',
+  'claudeSubscription/signIn': 'owner-only',
+  'claudeSubscription/cancel': 'owner-only',
+  'claudeSubscription/signOut': 'owner-only',
   'settings/describe': 'owner-only', // owner settings
   'settings/mutate': 'owner-only', // owner settings
   'settings/openSettingsDocument': 'owner-only', // owner settings

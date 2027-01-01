@@ -6562,6 +6562,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-workspace EditProjectDialog id \'workspace.edit-project\'',
       'app-cast FloatLayer id \'app-cast\'',
       'cua PermissionToast id \'cua-permission-outcome\'',
+      'cua PermissionShortcut id \'cua-permission-shortcut\'',
       'client-ui-connectors AddServerDialog id \'connectors.add-server\'',
       'client-ui-connectors ImportServersOverlay id \'connectors.import-servers\'',
       'client-ui-connectors StdioEnableConfirmation id \'connectors.stdio-confirm\'',

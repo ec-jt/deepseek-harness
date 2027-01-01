@@ -57,6 +57,56 @@ async function boot(
 }
 
 describe('login flows in a real composition', () => {
+  it('uses the selected account for each Codex request and never switches a removed account silently', async () => {
+    const response = { status: 400, body: JSON.stringify({ error: { message: 'fixture rejection' } }) }
+    const server = await mockServer([response, response])
+    const routes = ['openai-codex', 'openai-codex-2']
+    const profile = { baseURL: server.url, transport: 'sse' as const }
+    const ctx = await boot(await home(), { providers: { 'openai-codex': profile, 'openai-codex-2': profile } },
+      { authorization: true })
+    for (const route of routes) {
+      expect(await ctx.llm.listModels(route)).toEqual([])
+      const payload = Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: route } })).toString('base64url')
+      await ctx.credentials.modifyRecord(recordKeyFor(route), async () => ({
+        kind: 'grant', payload: { type: 'oauth', access: `e30.${payload}.fixture`, refresh: 'fixture', expires: Date.now() + 3_600_000 },
+      }))
+    }
+    const primary = await ctx.llm.listModels('openai-codex')
+    const other = await ctx.llm.listModels('openai-codex-2')
+    expect(other.map(model => model.id)).toEqual(primary.map(model => model.id))
+    const model = primary[0]!.id
+    for (const provider of routes) await assemble(ctx, { provider, model, messages: [] })
+    expect(server.headers.map(headers => headers['chatgpt-account-id'])).toEqual(routes)
+    await ctx.credentials.deleteRecord(recordKeyFor('openai-codex'))
+    expect(await ctx.llm.listModels('openai-codex')).toEqual([])
+    expect(await ctx.llm.listModels('openai-codex-2')).toEqual(other)
+    const removed = await assemble(ctx, { provider: 'openai-codex', model, messages: [] })
+    expect(removed.finish).toMatchObject({ kind: 'error', failure: { code: 'MISSING_CREDENTIAL' } })
+    expect(server.requests).toHaveLength(2)
+  })
+
+  it('updates the subscription catalog on grant and sign-out while keeping the local model available', async () => {
+    const ctx = await boot(await home(), { providers: {
+      'openai-codex': { displayName: 'ChatGPT subscription · Codex' },
+      'qwen-local': {
+        api: 'openai-completions', baseURL: 'http://127.0.0.1:8000/v1',
+        models: [{ id: 'qwen-local-test', name: 'Qwen' }],
+      },
+    } }, { authorization: true })
+    const key = recordKeyFor('openai-codex')
+    expect(ctx.authorization.describe(key)?.methods.map(method => method.id)).toEqual(['oauth'])
+    const local = await ctx.llm.listModels('qwen-local')
+    expect(local.map(model => model.id)).toEqual(['qwen-local-test'])
+    expect(await ctx.llm.listModels('openai-codex')).toEqual([])
+    await ctx.credentials.modifyRecord(key, async () => ({
+      kind: 'grant' as const, payload: { type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 60_000 },
+    }))
+    expect(await ctx.llm.listModels('openai-codex')).not.toHaveLength(0)
+    await ctx.credentials.deleteRecord(key)
+    expect(await ctx.llm.listModels('openai-codex')).toEqual([])
+    expect(await ctx.llm.listModels('qwen-local')).toEqual(local)
+  })
+
   it('offers a sign-in for a provider no route names, once the seam is mounted', async () => {
     const ctx = await boot(await home(), {}, { authorization: true })
 

@@ -135,6 +135,29 @@ export interface ProviderRow {
   credentialChecks?: Readonly<Record<string, CredentialInfo>>
 }
 
+/**
+ * Identify Codex subscription rows. Explicit key overrides retain their key editor.
+ * @param row - one joined provider row.
+ * @returns whether the ChatGPT sign-in card owns the row.
+ */
+export function isSubscriptionConnection(row: ProviderRow): boolean {
+  const auth = row.entry.nativeAuth
+  const codex = row.entry.provider === 'openai-codex' || row.entry.provider === 'openai-codex-2'
+  return codex && row.apiKeyEnv === undefined && auth?.oauth === true && auth.env.length === 0
+}
+
+/** Only the local desktop adapter registers this route without a settings profile.
+ * @param row - Joined provider row.
+ * @returns Whether this is the desktop subscription, independent of any API provider.
+ */
+export function isClaudeSubscription(row: ProviderRow): boolean {
+  return row.entry.provider === 'claude-code' && row.entry.settingsNs === '' && row.entry.active
+}
+
+function usesAccount(row: ProviderRow): boolean {
+  return row.entry.provider === 'deepseek-account' || isSubscriptionConnection(row) || isClaudeSubscription(row)
+}
+
 /** Shared preference namespace used on both the Models and Plugins pages. */
 export const AUXILIARY_NS = 'auxiliary-model'
 
@@ -394,7 +417,8 @@ export class ModelsSettingsStore {
         credential: undefined,
       }
     })
-    const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row =>
+    const accountRows = rows.filter(usesAccount)
+    const refs = [...new Set(rows.filter(row => !accountRows.includes(row)).flatMap(row =>
       row.apiKeyEnv === undefined ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? []] : [row.apiKeyEnv]))]
     const credentials: Record<string, CredentialInfo> = {}
     let credentialError: string | null = null
@@ -409,12 +433,12 @@ export class ModelsSettingsStore {
     }
     if (generation !== this.generation) return
     let result: CatalogResult | undefined
-    if (namespaces.has(AUXILIARY_NS) || rows.some(row => row.entry.provider === 'deepseek-account')) {
+    if (namespaces.has(AUXILIARY_NS) || accountRows.some(row => row.entry.active)) {
       result = await this.readCatalog()
       if (generation !== this.generation) return
-      for (const row of rows) {
-        if (row.entry.provider === 'deepseek-account') row.accountAvailable = 'catalog' in result
-          && result.catalog.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
+      for (const row of accountRows) {
+        row.accountAvailable = 'catalog' in result
+          && result.catalog.groups.some(group => group.id === row.entry.provider && group.models.length > 0)
       }
     }
     this.store.update((s) => {
@@ -471,7 +495,7 @@ export class ModelsSettingsStore {
  */
 export function providerUsable(row: ProviderRow): boolean {
   if (!row.entry.active) return false
-  if (row.entry.provider === 'deepseek-account') return row.accountAvailable === true
+  if (usesAccount(row)) return row.accountAvailable === true
   if (row.apiKeyEnv === undefined) return true
   return row.credential?.configured === true
 }

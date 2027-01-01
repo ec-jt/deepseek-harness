@@ -51,6 +51,21 @@ async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), se
     },
     settings: mock.remote.settings,
     models: { initializeDefaultModel: vi.fn(async () => ({ ok: true, value: undefined })) },
+    // The connection controller is built but never observes in these specs (the
+    // section component is registered, not rendered), so a dormant stub suffices.
+    providerConnections: {
+      status: vi.fn(async () => ({ ok: true, value: { configured: false, inFlight: false } })),
+      begin: vi.fn(async () => ({ ok: true, value: { configured: false, inFlight: true } })),
+      cancel: vi.fn(async () => ({ ok: true, value: { configured: false, inFlight: false } })),
+      signOut: vi.fn(async () => ({ ok: true, value: { configured: false, inFlight: false } })),
+      watch: vi.fn(async function* () {}),
+    },
+    claudeSubscription: {
+      status: vi.fn(async () => ({ ok: true, value: { state: 'signed-out', inFlight: false } })),
+      signIn: vi.fn(),
+      cancel: vi.fn(),
+      signOut: vi.fn(),
+    },
   })
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, remote }
@@ -136,7 +151,7 @@ describe('ui-settings-models apply', () => {
   it('declares the services it uses', () => {
     expect(inject).toEqual([
       'slots', 'locale', 'remote', 'remote:credentials', 'remote:llm', 'remote:settings', 'remote:models',
-      'configForms', 'settingsSchema',
+      'remote:providerConnections', 'remote:claudeSubscription', 'configForms', 'settingsSchema',
     ])
   })
 

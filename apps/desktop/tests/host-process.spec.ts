@@ -69,6 +69,10 @@ process.on('message', message => {
       ...(message.address === 'denied' ? { error: 'File read denied' } : {}) })
     return
   }
+  if (message.type === 'live-injections') {
+    process.send({ type: 'live-injections', requestId: message.requestId, injections: [{ revision: message.requestId }] })
+    return
+  }
   if (message.type === 'update-tasks') {
     process.send({ type: 'update-tasks', requestId: message.requestId, work: message.action === 'lock' ? 'background' : null })
     return
@@ -262,6 +266,18 @@ ${HTTP_HOST}`)
       runtime, { channels: [failing] })
     hosts.push(refused)
     await expect(refused.start()).rejects.toThrow('channel refused the Host')
+  })
+
+  it('requests a fresh plugin graph for every live boot and keeps ordinary hosts on their startup graph', async () => {
+    const runtime = projectWithHost()
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, { liveWorkspace: runtime, localQwen: true })
+    hosts.push(host)
+    await host.start()
+    expect(await host.liveInjections()).toEqual([{ revision: 1 }])
+    expect(await host.liveInjections()).toEqual([{ revision: 2 }])
+    await host.stop(true)
+    await expect(host.liveInjections()).rejects.toThrow('Host is unavailable')
+    await expect(hostProcess(runtime).liveInjections()).rejects.toThrow('disabled')
   })
 
   it('correlates task inspections and admission changes over private IPC', async () => {

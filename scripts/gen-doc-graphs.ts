@@ -608,6 +608,20 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Lists available models and initializes the account model selection.',
   },
   {
+    key: 'providerConnectionsController',
+    pkg: 'api-settings-controller',
+    title: 'Host provider connections',
+    mode: 'service',
+    note: 'Handles ChatGPT sign-in, sign-out and account labels and streams connection status to Settings.',
+  },
+  {
+    key: 'claudeSubscriptionController',
+    pkg: 'api-settings-controller',
+    title: 'Host Claude subscription',
+    mode: 'service',
+    note: 'Manages the local Claude Code sign-in process and reports its status to Settings.',
+  },
+  {
     key: 'settingsController',
     pkg: 'api-settings-controller',
     title: 'Host settings-surface Remote controller',

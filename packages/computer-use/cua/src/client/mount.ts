@@ -22,6 +22,7 @@ import { PermissionController } from './controller.ts'
 import { ComputerUseControl, ComputerUsePreview, ComputerUseSettings } from './ComputerUseSettings.tsx'
 import { readNativePlatforms } from './native-provider.ts'
 import { PermissionToast, type CuaPreferences } from './PermissionPanel.tsx'
+import { PermissionShortcut } from './PermissionShortcut.tsx'
 import { sessionAppsResource } from './session-apps-resource.ts'
 import { COMPUTER_USE_ACTIVITY_ID, observeSessionAppsActivity } from './app-activity.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type CuaPermissionLocaleKey } from './locales.ts'
@@ -119,6 +120,12 @@ export async function mountCuaPermissions(ctx: Context, contribution: TypertRemo
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'cua-permission-outcome', locale: NS, inject: () => face,
     }, PermissionToast))
+    // The permission shortcut: a visible banner when a darwin permission is missing,
+    // opening the existing Computer Use permission page and offering a Recheck.
+    ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+      name: 'shell.overlay', id: 'cua-permission-shortcut', locale: NS,
+      inject: () => ({ hooks: face.hooks, openDetails, recheck: face.refresh }),
+    }, PermissionShortcut))
     // Live applications this Session operated on through Computer Use and each application's native icon.
     const mountActivity = () => ctx.inject(['resources'], (scope) => {
       const icons = appIconResource(scope.remote.cuaAccess)

@@ -17,7 +17,7 @@ import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigu
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
-import { authContextFrom, credentialStoreFrom } from './auth.ts'
+import { authContextFrom, credentialStoreFrom, recordKeyFor } from './auth.ts'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
@@ -182,7 +182,17 @@ export function apply(ctx: Context, config: Config): void {
     // handing pi-ai `undefined` would let it pick up an unrelated ambient key
     // (OPENAI_API_KEY and friends), billing another tenant for a request the
     // deployment meant to authenticate differently.
-    if (ref === undefined) return undefined
+    if (ref === undefined) {
+      // Codex has no ambient key fallback. Hide its built-in model list until
+      // sign-in, including immediately after sign-out, without reading the grant.
+      if (provider === 'openai-codex' || provider === 'openai-codex-2') {
+        const record = await ctx.get('credentials')?.describeRecord(recordKeyFor(provider))
+        if (!record?.configured) {
+          throw new LlmError('Sign in to ChatGPT in Settings → Models to use Codex.', 'MISSING_CREDENTIAL')
+        }
+      }
+      return undefined
+    }
     const credentials = ctx.get('credentials')
     const hit = credentials !== undefined
       ? (await credentials.resolve(ref))?.value

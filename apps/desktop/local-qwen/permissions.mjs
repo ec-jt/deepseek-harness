@@ -10,7 +10,9 @@ export function assessAccess(capabilities, actions) {
   if (!['macos','windows'].includes(platform) || !permissions || !Array.isArray(methods)) {
     throw Error('The desktop helper returned incomplete capabilities. Check the Computer use plugin.')
   }
-  const requested = actions ? actions.filter(a=>a.type!=='wait').map(a=>nativeMethods[a.type]) : ['getState','screenshot']
+  const requested = actions ? actions.filter(a=>a.type!=='wait').map(a=>
+    platform==='macos' && a.type==='click' && a.element ? 'invoke' : nativeMethods[a.type]
+  ) : ['getState','screenshot']
   const needsInput = requested.some(method=>method!=='screenshot')
   const needsCapture = requested.includes('screenshot')
   const missing = []

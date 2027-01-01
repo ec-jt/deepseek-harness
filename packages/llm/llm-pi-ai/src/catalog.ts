@@ -215,7 +215,21 @@ function servesChat(provider: Provider): boolean {
  * @returns the catalog provider index, in catalog order.
  */
 function catalogProviders(): Map<string, Provider> {
-  providerIndex ??= new Map(builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
+  if (providerIndex !== undefined) return providerIndex
+  providerIndex = new Map(builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
+  // A route has its own credential and refresh lock. Only the protocol and
+  // built-in model definitions are shared between the two ChatGPT logins.
+  const codex = providerIndex.get('openai-codex')
+  if (codex !== undefined) {
+    providerIndex.set('openai-codex-2', {
+      id: 'openai-codex-2', name: 'ChatGPT subscription · Codex 2',
+      auth: codex.auth,
+      ...codex.baseUrl === undefined ? {} : { baseUrl: codex.baseUrl },
+      getModels: () => codex.getModels().map(model => ({ ...model, provider: 'openai-codex-2' })),
+      stream: (model, context, options) => codex.stream(model, context, options),
+      streamSimple: (model, context, options) => codex.streamSimple(model, context, options),
+    })
+  }
   return providerIndex
 }
 
@@ -245,8 +259,11 @@ export function catalogProviderIds(): readonly string[] {
  * @returns catalog models by id; empty for a route {@link catalogProvider} does not return.
  */
 export function catalogModels(provider: string): Map<string, Model<Api>> {
-  if (!catalogProviders().has(provider)) return new Map()
-  const models = getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
+  const route = catalogProviders().get(provider)
+  if (route === undefined) return new Map()
+  const models = provider === 'openai-codex-2'
+    ? route.getModels()
+    : getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
   return new Map(models.map(model => [model.id, model]))
 }
 

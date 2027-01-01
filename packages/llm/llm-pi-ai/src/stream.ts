@@ -245,7 +245,8 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number,
  *   call when the stream ends in an error; see {@link mapStopReason}.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event, or
- *   `INVALID_TOOL_ARGUMENTS` when completed tool arguments are invalid. Length-limited
+ *   `INVALID_TOOL_ARGUMENTS` when completed tool arguments are invalid. An in-stream
+ *   Qwen4 parameter rejection before any tool output gets the same failure code. Length-limited
  *   output retains its terminal reason so the assembler can discard incomplete calls.
  */
 export async function* toStreamChunks(
@@ -260,8 +261,10 @@ export async function* toStreamChunks(
   // in stream order), but we track ids per index for tool calls.
   const toolIds = new Map<number, { id: string; name: string }>()
   let argumentsError: string | undefined
+  let sawTool = false
 
   for await (const event of events) {
+    if (event.type === 'toolcall_start' || event.type === 'toolcall_delta' || event.type === 'toolcall_end') sawTool = true
     switch (event.type) {
       case 'start':
         break
@@ -332,19 +335,26 @@ export async function* toStreamChunks(
           replayState: toPiReplayState(event.message, requestedModel, prefixDigest),
         }
         return
-      case 'error':
+      case 'error': {
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).
         yield { type: 'usage', usage: mapUsage(event.error.usage) }
-        yield {
-          type: 'finish',
-          reason: mapStopReason(
-            callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
-            contextWindow,
-            lastResponse?.(),
-          ),
+        const reason = mapStopReason(
+          callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
+          contextWindow,
+          lastResponse?.(),
+        )
+        // SGLang can reject Qwen4's argument syntax before emitting a tool call.
+        // Let the normal policy resample the request. Never recover by parsing partial commands.
+        if (reason.kind === 'error' && reason.failure.code === 'PI_AI_ERROR' && reason.failure.status === undefined
+          && reason.failure.message === 'Malformed Qwen4 tool call: text outside a parameter'
+          && event.error.api === 'openai-completions' && !sawTool && !event.error.content.some(part => part.type === 'toolCall')) {
+          yield { type: 'finish', reason: { kind: 'error', failure: { ...reason.failure, code: 'INVALID_TOOL_ARGUMENTS' } } }
+        } else {
+          yield { type: 'finish', reason }
         }
         return
+      }
       // no default: AssistantMessageEvent is pi-ai's closed union; a new
       // event type should fail compilation here via tsc's exhaustiveness
       // when one is added (switch covers all current variants).

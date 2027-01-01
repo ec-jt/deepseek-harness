@@ -1,4 +1,4 @@
-/** Build an ad hoc Apple Silicon DMG without reading the user's model settings. */
+/** Build the local Apple Silicon app. Self-updates use the bundle directly. */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -31,4 +31,4 @@ try {
   // Desktop packaging temporarily deselects the source helper.
   run('pnpm', ['run', 'build:native-cua'])
 }
-await import('./disk-image.mjs')
+if (!process.argv.includes('--app-only')) await import('./disk-image.mjs')

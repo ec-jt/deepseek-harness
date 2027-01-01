@@ -33,6 +33,9 @@ import { deriveKeyRef, ModelsSettingsStore } from '../src/client/store.ts'
 import { createModelsOperations } from '../src/client/operations.ts'
 import type { ModelsOperations } from '../src/client/operations.ts'
 import type { ProviderRow } from '../src/client/store.ts'
+import type { ProviderConnectionFace, ProviderConnectionState } from '../src/client/provider-connection.ts'
+import type { ClaudeSubscriptionFace } from '../src/client/claude-subscription.ts'
+import type { ClaudeSubscriptionState, ProviderConnectionView } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { en } from '../src/client/locales.ts'
 import { settingsSchema } from './settings-schema.client.ts'
 
@@ -220,6 +223,7 @@ function remoteFail(message: string, code: RefusalCode = 'credential/rejected') 
 }
 
 function scriptedFace(overrides: {
+  desktopClaude?: boolean
   update?: ReturnType<typeof vi.fn>
   mutate?: ReturnType<typeof vi.fn>
   set?: ReturnType<typeof vi.fn>
@@ -235,6 +239,7 @@ function scriptedFace(overrides: {
       listProviders: vi.fn((): ReturnType<PageContext['remote']['llm']['listProviders']> => Promise.resolve(remoteOk([
         { id: 'deepseek-official', name: 'DeepSeek' },
         { id: 'openai', name: 'openai' },
+        ...overrides.desktopClaude ? [{ id: 'claude-code', name: 'Claude subscription' }] : [],
       ]))),
       listConfigurableProviders: vi.fn(() => Promise.resolve(remoteOk([
         { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [], active: true },
@@ -288,7 +293,18 @@ function ctxWith(face: object): PageContext {
   const existing = contexts.get(face)
   if (existing !== undefined) return existing
   const ctx = Object.assign(new Context(), { remote: { ...face,
-    models: { initializeDefaultModel: async () => ({ ok: true, value: undefined }) },
+    models: {
+      initializeDefaultModel: async () => ({ ok: true, value: undefined }),
+      // The store reads the catalog whenever a subscription account row is active;
+      // an empty-but-valid catalog keeps every mount's load settling. Tests that
+      // assert catalog content overwrite this per mount.
+      catalog: vi.fn(async (): Promise<RemoteResult<ModelCatalog>> => remoteOk({
+        default: { provider: 'deepseek', model: 'deepseek-chat' },
+        routableProviders: [],
+        groups: [],
+        failures: [],
+      })),
+    },
   } })
   contexts.set(face, ctx)
   return ctx
@@ -3611,4 +3627,301 @@ it.each([es, fr, de, ru, pt])('keeps capacity examples in translated validation 
       expect(parseCapacity(token!)).toBeGreaterThan(0)
     }
   }
+})
+
+/** A connection face over a real snapshot store, for section integration. */
+function subscriptionFace(view: ProviderConnectionView | undefined): ProviderConnectionFace {
+  const state = createSnapshotStore<ProviderConnectionState>({ view, linked: true, failure: undefined, pending: false })
+  return {
+    state,
+    observe: vi.fn(),
+    begin: vi.fn(() => Promise.resolve()),
+    cancel: vi.fn(() => Promise.resolve()),
+    signOut: vi.fn(() => Promise.resolve()),
+    setLabel: vi.fn(() => Promise.resolve()),
+    dispose: vi.fn(),
+  }
+}
+
+/**
+ * Mount the desktop Claude route with both ChatGPT account slots.
+ * @param view - the ChatGPT connection view the card renders from.
+ * @param claudeSubscription - the subscription face, when the Claude card is driven.
+ * @returns the render result, controller, connection face, and subscription face.
+ */
+async function mountSubscription(
+  view: ProviderConnectionView | undefined,
+  claudeSubscription?: ClaudeSubscriptionFace,
+) {
+  const scripted = scriptedFace({ desktopClaude: true })
+  const base = await scripted.face.llm.listConfigurableProviders()
+  scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([
+    ...base.value,
+    {
+      provider: 'openai-codex', displayName: 'openai-codex', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'openai-codex'], defaultBaseURL: 'https://chatgpt.com/backend-api',
+      baseURLEnv: [], nativeAuth: { env: [], oauth: true },
+    },
+    {
+      provider: 'openai-codex-2', displayName: 'openai-codex-2', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'openai-codex-2'], defaultBaseURL: 'https://chatgpt.com/backend-api',
+      baseURLEnv: [], nativeAuth: { env: [], oauth: true },
+    },
+  ]))
+  const ctx = ctxWith(scripted.face)
+  const mirror = new SettingsDescribeMirror(ctx)
+  const controller = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  await controller.load()
+  const providerConnection = subscriptionFace(view)
+  // Thread a defined subscription face so the Claude card is functional in
+  // every mount; callers that drive it pass their own recording face. The
+  // default is a connected account so the Claude card never competes with the
+  // ChatGPT card's single Sign-in button in connection-focused mounts.
+  const subscription = claudeSubscription ?? claudeSubscriptionFace({ state: 'connected', inFlight: false })
+  const rendered = render(<ModelsSection
+    controller={controller}
+    useSnapshot={bindSnapshotSelector(controller.store)}
+    operations={operationsWith(scripted.face)}
+    schema={settingsSchema}
+    t={t}
+    renderSlot={() => null}
+    providerConnection={providerConnection}
+    claudeSubscription={subscription}
+  />)
+  return { rendered, controller, providerConnection, claudeSubscription: subscription }
+}
+
+describe('ChatGPT subscription connection in Models', () => {
+  it('shows the connection card with sign-in available for the dormant subscription row', async () => {
+    await mountSubscription({ configured: false, inFlight: false })
+    expect(screen.getByText(en.connectionTitle)).toBeTruthy()
+    expect(screen.getByText(en.connectionSignedOut)).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.connectionSignIn })).toBeTruthy()
+  })
+
+  it('observes the connection stream once the card mounts', async () => {
+    const { providerConnection } = await mountSubscription({ configured: false, inFlight: false })
+    await waitFor(() => { expect(providerConnection.observe).toHaveBeenCalled() })
+  })
+
+  it('starts the sign-in from the connection card', async () => {
+    const { providerConnection } = await mountSubscription({ configured: false, inFlight: false })
+    fireEvent.click(screen.getByRole('button', { name: en.connectionSignIn }))
+    await waitFor(() => { expect(providerConnection.begin).toHaveBeenCalledOnce() })
+  })
+
+  it('asks before removing a saved subscription sign-in', async () => {
+    const { providerConnection } = await mountSubscription({ configured: true, inFlight: false })
+    expect(screen.getByText(en.connectionSignedIn)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.connectionSignOut }))
+    expect(providerConnection.signOut).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog', { name: en.connectionConfirmSignOut })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.connectionSignOut }))
+    await waitFor(() => { expect(providerConnection.signOut).toHaveBeenCalledOnce() })
+  })
+
+  it('adds the other login from the same settings card without changing the first', async () => {
+    const { providerConnection } = await mountSubscription({ configured: true, inFlight: false })
+    expect(screen.getAllByText(en.connectionTitle)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: en.connectionAdd }))
+    expect(providerConnection.begin).toHaveBeenCalledWith('openai-codex-2')
+    expect(providerConnection.signOut).not.toHaveBeenCalled()
+  })
+
+  it('shows the device-code notice with its page and code while connecting', async () => {
+    await mountSubscription({
+      configured: false,
+      inFlight: true,
+      notice: {
+        message: 'Enter this code on the verification page to finish signing in.',
+        url: 'https://auth.openai.com/codex/device',
+        code: 'WXYZ-1234',
+      },
+    })
+    expect(screen.getByText(en.connectionSigningIn)).toBeTruthy()
+    expect(screen.getByRole('link', { name: en.connectionOpenPage })).toBeTruthy()
+    expect(screen.getByText('WXYZ-1234')).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.cancel })).toBeTruthy()
+  })
+})
+
+/**
+ * A Claude subscription face whose actions resolve with scripted outcomes.
+ * @param state - the state `status()` reports on mount.
+ * @param actionResults - queued results for sign-in / cancel / disconnect in call order.
+ * @returns the recording face the Claude card drives.
+ */
+function claudeSubscriptionFace(state: ClaudeSubscriptionState, ...actionResults: ClaudeSubscriptionState[]): ClaudeSubscriptionFace {
+  const queue = [...actionResults]
+  const settle = (fallback: ClaudeSubscriptionState): Promise<ClaudeSubscriptionState> =>
+    Promise.resolve(queue.length > 0 ? queue.shift() ?? fallback : fallback)
+  return {
+    status: vi.fn(async () => state),
+    signIn: vi.fn(() => settle(state)),
+    cancel: vi.fn(() => settle(state)),
+    signOut: vi.fn(() => settle(state)),
+  }
+}
+
+/**
+ * Mount the section with the base catalog (which declares the anthropic route)
+ * and a subscription face, but no ChatGPT subscription rows, so only the Claude
+ * subscription card renders beside the ordinary provider rows.
+ * @param subscription - the subscription face the card drives; omitted renders no actions.
+ * @param desktop - whether the host registered Claude Code.
+ * @returns the render result and the subscription face.
+ */
+async function mountClaudeAccess(subscription?: ClaudeSubscriptionFace, desktop = true) {
+  const scripted = scriptedFace({ desktopClaude: desktop })
+  const ctx = ctxWith(scripted.face)
+  const mirror = new SettingsDescribeMirror(ctx)
+  const controller = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  await controller.load()
+  const rendered = render(<ModelsSection
+    controller={controller}
+    useSnapshot={bindSnapshotSelector(controller.store)}
+    operations={operationsWith(scripted.face)}
+    schema={settingsSchema}
+    t={t}
+    renderSlot={() => null}
+    {...subscription === undefined ? {} : { claudeSubscription: subscription }}
+  />)
+  return { rendered, subscription }
+}
+
+describe('Claude subscription sign-in in Models', () => {
+  it('does not offer desktop sign-in for the standalone Anthropic API catalog', async () => {
+    await mountClaudeAccess(undefined, false)
+    expect(screen.queryByText(en.claudeAccessTitle)).toBeNull()
+  })
+
+  it('shows the redacted signed-out state with an official sign-in action', async () => {
+    await mountClaudeAccess(claudeSubscriptionFace({ state: 'signed-out', inFlight: false }))
+    expect(screen.getByText(en.claudeAccessTitle)).toBeTruthy()
+    expect(screen.getByText(en.claudeAccessBody)).toBeTruthy()
+    // The card settles its status asynchronously; actions only appear once settled.
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedOut)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.connectionSignIn })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en.claudeSubscriptionDisconnect })).toBeNull()
+  })
+
+  it('shows the connected state with disconnect and no sign-in', async () => {
+    await mountClaudeAccess(claudeSubscriptionFace({ state: 'connected', inFlight: false }))
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedIn)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.claudeSubscriptionDisconnect })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en.connectionSignIn })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.cancel })).toBeNull()
+  })
+
+  it('shows the browser-approval waiting state with cancel while a sign-in is in flight', async () => {
+    await mountClaudeAccess(claudeSubscriptionFace({ state: 'signed-out', inFlight: true }))
+    await waitFor(() => { expect(screen.getByText(en.claudeSubscriptionSigningIn)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.cancel })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en.connectionSignIn })).toBeNull()
+  })
+
+  it('reports an unavailable official CLI without exposing raw CLI output', async () => {
+    await mountClaudeAccess(claudeSubscriptionFace({ state: 'unavailable', inFlight: false }))
+    await waitFor(() => { expect(screen.getByText(en.claudeSubscriptionUnavailable)).toBeTruthy() })
+    expect(screen.queryByText(en.connectionFailed)).toBeNull()
+    expect(screen.queryByText(en.connectionFailedNotCommitted)).toBeNull()
+  })
+
+  it('starts the official sign-in from the card and reflects the verified result', async () => {
+    const face = claudeSubscriptionFace(
+      { state: 'signed-out', inFlight: false },
+      { state: 'connected', inFlight: false },
+    )
+    await mountClaudeAccess(face)
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedOut)).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: en.connectionSignIn }))
+    await waitFor(() => { expect(face.signIn).toHaveBeenCalledOnce() })
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedIn)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.claudeSubscriptionDisconnect })).toBeTruthy()
+  })
+
+  it('cancels an in-flight sign-in and returns to signed-out', async () => {
+    const face = claudeSubscriptionFace(
+      { state: 'signed-out', inFlight: true },
+      { state: 'signed-out', inFlight: false },
+    )
+    await mountClaudeAccess(face)
+    await waitFor(() => { expect(screen.getByText(en.claudeSubscriptionSigningIn)).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+    await waitFor(() => { expect(face.cancel).toHaveBeenCalledOnce() })
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedOut)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.connectionSignIn })).toBeTruthy()
+  })
+
+  it('disconnects explicitly through the official CLI and returns to signed-out', async () => {
+    const face = claudeSubscriptionFace(
+      { state: 'connected', inFlight: false },
+      { state: 'signed-out', inFlight: false },
+    )
+    await mountClaudeAccess(face)
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedIn)).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: en.claudeSubscriptionDisconnect }))
+    await waitFor(() => { expect(face.signOut).toHaveBeenCalledOnce() })
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedOut)).toBeTruthy() })
+    expect(screen.getByRole('button', { name: en.connectionSignIn })).toBeTruthy()
+  })
+
+  it('shows a loading status while the subscription state is still being read', async () => {
+    let resolveStatus: ((state: ClaudeSubscriptionState) => void) | undefined
+    const face: ClaudeSubscriptionFace = {
+      status: () => new Promise<ClaudeSubscriptionState>((resolve) => { resolveStatus = resolve }),
+      signIn: vi.fn(async () => ({ state: 'signed-out' as const, inFlight: false })),
+      cancel: vi.fn(async () => ({ state: 'signed-out' as const, inFlight: false })),
+      signOut: vi.fn(async () => ({ state: 'signed-out' as const, inFlight: false })),
+    }
+    await mountClaudeAccess(face)
+    expect(screen.getByText(en.claudeSubscriptionLoading)).toBeTruthy()
+    resolveStatus?.({ state: 'signed-out', inFlight: false })
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedOut)).toBeTruthy() })
+  })
+
+  it('renders the notice with no account actions when the subscription Remote is absent', async () => {
+    await mountClaudeAccess()
+    expect(screen.getByText(en.claudeAccessTitle)).toBeTruthy()
+    expect(screen.getByText(en.claudeAccessBody)).toBeTruthy()
+    expect(screen.getByText(en.claudeSubscriptionLoading)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en.connectionSignIn })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.claudeSubscriptionDisconnect })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.cancel })).toBeNull()
+  })
+})
+
+describe('Claude subscription and the ChatGPT connection coexist', () => {
+  it('starts only Claude Code when both subscription cards offer sign-in', async () => {
+    const { providerConnection, claudeSubscription } = await mountSubscription(
+      { configured: false, inFlight: false },
+      claudeSubscriptionFace({ state: 'signed-out', inFlight: false }),
+    )
+    const claude = within(screen.getByRole('group', { name: en.claudeAccessTitle }))
+    const signIn = await claude.findByRole('button', { name: en.connectionSignIn })
+    expect(screen.getAllByRole('button', { name: en.connectionSignIn })).toHaveLength(2)
+    fireEvent.click(signIn)
+    await waitFor(() => { expect(claudeSubscription.signIn).toHaveBeenCalledOnce() })
+    expect(providerConnection.begin).not.toHaveBeenCalled()
+  })
+
+  it('renders both cards without cross-talk between their actions', async () => {
+    const { providerConnection, claudeSubscription } = await mountSubscription(
+      { configured: false, inFlight: false },
+      claudeSubscriptionFace({ state: 'connected', inFlight: false }, { state: 'signed-out', inFlight: false }),
+    )
+    // Both cards render together in production.
+    expect(screen.getByText(en.connectionTitle)).toBeTruthy()
+    expect(screen.getByText(en.claudeAccessTitle)).toBeTruthy()
+    // Wait for the Claude card to settle so its action reflects verified state.
+    await waitFor(() => { expect(screen.getByText(en.connectionSignedIn)).toBeTruthy() })
+    // Starting the ChatGPT sign-in does not touch the Claude subscription.
+    fireEvent.click(screen.getByRole('button', { name: en.connectionSignIn }))
+    await waitFor(() => { expect(providerConnection.begin).toHaveBeenCalledOnce() })
+    expect(claudeSubscription.signIn).not.toHaveBeenCalled()
+    // Disconnecting the Claude subscription does not start a ChatGPT sign-in.
+    fireEvent.click(screen.getByRole('button', { name: en.claudeSubscriptionDisconnect }))
+    await waitFor(() => { expect(claudeSubscription.signOut).toHaveBeenCalledOnce() })
+    expect(providerConnection.begin).toHaveBeenCalledOnce()
+  })
 })

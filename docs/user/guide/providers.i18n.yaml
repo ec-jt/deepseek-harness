@@ -8,6 +8,12 @@
 /configure-models/configure-deepseek:
   en: 2dbcf2b118d86e56
   zh: 5cdc728de0ff3e42
+/configure-models/connect-a-chatgpt-subscription:
+  en: 36fc913d77e2a5ba
+  zh: 11cc83e67e452b40
+/configure-models/use-a-claude-subscription-in-local-desktop:
+  en: 9a2f2698ba89ff71
+  zh: fbe6ab60f37edc71
 /configure-models/add-a-third-party-provider:
   en: 1043fe672fc51d1a
   zh: fdf7974f32be6096

@@ -636,6 +636,37 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'claudeSubscriptionController',
+    summary: 'Subscription actions for the local Claude Code profile in Settings → Models.',
+    description: 'Subscription actions for the local Claude Code profile in Settings → Models.',
+    methods: [
+      {
+        signature: '@Remote async status(): Promise<ClaudeSubscriptionState>',
+        description: 'Check the local Claude Code profile without starting a sign-in flow.',
+        parameters: [],
+        returns: 'Redacted account status and whether browser authorization is pending.',
+      },
+      {
+        signature: '@Remote async signIn(): Promise<ClaudeSubscriptionState>',
+        description: 'Start browser sign-in through Claude Code and wait for approval.',
+        parameters: [],
+        returns: 'Verified status after the user approves the official browser flow.',
+      },
+      {
+        signature: '@Remote async cancel(): Promise<ClaudeSubscriptionState>',
+        description: 'Stop a pending sign-in and wait for the Claude Code process to exit.',
+        parameters: [],
+        returns: 'Current status after the login process has stopped.',
+      },
+      {
+        signature: '@Remote async signOut(): Promise<ClaudeSubscriptionState>',
+        description: 'Sign out of the Claude Code profile used by Harness.',
+        parameters: [],
+        returns: 'Verified status after the user explicitly disconnects this profile.',
+      },
+    ],
+  },
+  {
     key: 'cliAccounts',
     summary: 'Holds what CLI app plugins register: for each plugin, the CLI path the model reads in runtime context, the account operations that run one at a time, and the account the Plugins page shows.',
     description: 'Holds what CLI app plugins register: for each plugin, the CLI path the model reads in runtime context, the account operations that run one at a time, and the account the Plugins page shows.',
@@ -4063,6 +4094,51 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'readonly telemetryModeEnv?: string | undefined',
         description: 'Explicit DSH_TELEMETRY_MODE at launch, before Session defaults apply.',
         parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'providerConnectionsController',
+    summary: 'Host service backing the generated `ctx.remote.providerConnections` namespace.',
+    description: 'Host service backing the generated `ctx.remote.providerConnections` namespace. It reads only credential metadata for status, drives the registered ChatGPT authorization flows for sign-in, and removes a record for sign-out. Every notice it forwards is secret-free.',
+    methods: [
+      {
+        signature: '@Remote async status(): Promise<ProviderConnectionStatus>',
+        description: 'Read the saved sign-in status of the ChatGPT connections and whether an attempt is running. Credential metadata only: no secret value crosses this call.',
+        parameters: [],
+        returns: 'the saved and live connection state.',
+      },
+      {
+        signature: '@Remote async begin(route: CodexAccount): Promise<ProviderConnectionStatus>',
+        description: 'Start a device sign-in for one ChatGPT route when it is not already connected. The watch stream carries its progress.',
+        parameters: [{ name: 'route', description: 'the connection to sign in.' }],
+        returns: 'the current connection status.',
+        throws: ['RemoteError when no flow claims the route, a sign-in is already running, or it is already connected.'],
+      },
+      {
+        signature: '@Remote async cancel(): Promise<ProviderConnectionStatus>',
+        description: 'Withdraw only the attempt started here. Leave saved sign-ins untouched.',
+        parameters: [],
+        returns: 'the status after cancellation.',
+      },
+      {
+        signature: '@Remote async signOut(route: CodexAccount): Promise<ProviderConnectionStatus>',
+        description: 'Remove one saved ChatGPT sign-in while preserving the other slot and route settings. Confirmed removal is re-reading status. Only the ChatGPT OAuth grant record is removed; an Anthropic API-key credential is never touched by this controller.',
+        parameters: [{ name: 'route', description: 'route named in the confirmation dialog.' }],
+        returns: 'the status after removal.',
+      },
+      {
+        signature: '@Remote async setLabel(route: CodexAccount, label: string): Promise<ProviderConnectionStatus>',
+        description: 'Set or clear the user-set custom label for one ChatGPT account, stored on its pi-ai profile so it survives sign-out, restarts, and token refreshes. An empty or whitespace-only label clears the override.',
+        parameters: [{ name: 'route', description: 'the route to label.' }, { name: 'label', description: 'the custom label; empty clears it.' }],
+        returns: 'the status after the change.',
+        throws: ['RemoteError when the label is too long, no settings provider is mounted, or the write is refused.'],
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watch(signal: AbortSignal): AsyncIterable<ProviderConnectionView>',
+        description: 'Stream the connection view: the current state first, then every change. Each subscriber owns its own signal; disposal also ends the stream.',
+        parameters: [{ name: 'signal', description: 'the Client\'s observation lifetime.' }],
+        returns: 'the current view, then each changed view until the signal or host ends it.',
       },
     ],
   },
@@ -8467,6 +8543,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClaimOutcome {\n    readonly claimed: number;\n    readonly skipped: number;\n}',
   },
   {
+    name: 'ClaudeSubscriptionState',
+    declaration: 'export interface ClaudeSubscriptionState {\n    readonly state: \'connected\' | \'signed-out\' | \'unavailable\';\n    readonly inFlight: boolean;\n}',
+  },
+  {
     name: 'CliAccountDictionaries',
     declaration: 'export type CliAccountDictionaries<Key extends string> = {\n    readonly en: Readonly<Record<Key, string>>;\n} & {\n    readonly [language: string]: Readonly<Record<Key, string>>;\n};',
   },
@@ -8517,6 +8597,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CliRunOptions',
     declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
+  },
+  {
+    name: 'CodexAccount',
+    declaration: 'export type CodexAccount = \'openai-codex\' | \'openai-codex-2\';',
+  },
+  {
+    name: 'CodexAccountIdentity',
+    declaration: 'export interface CodexAccountIdentity {\n    readonly email?: string;\n    readonly accountId?: string;\n    readonly label?: string;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -11580,7 +11668,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PiAiProviderProfile',
-    declaration: 'export interface PiAiProviderProfile {\n    apiKeyEnv?: string;\n    displayName?: string;\n    api?: string;\n    baseURL?: string;\n    models?: PiAiModelProfile[];\n    modelOverrides?: Record<string, PiAiModelOverride>;\n    compat?: PiAiCompatProfile;\n    defaultContextWindow?: number;\n    defaultMaxTokens?: number;\n    defaultInput?: PiAiModality[];\n    headers?: Record<string, string>;\n    reasoning?: ModelThinkingLevel;\n    thinkingBudgets?: ThinkingBudgets;\n    cacheRetention?: CacheRetention;\n    transport?: Transport;\n    timeoutMs?: number;\n    websocketConnectTimeoutMs?: number;\n    streamIdleTimeoutMs?: number;\n    maxRequestImageBytes?: number;\n    maxRequestImages?: number;\n    imageOffloadCountQuantum?: number;\n    requestImageBudgetCount?: number;\n    requestImagePixelBudget?: number;\n    requestImageMaxDimension?: number;\n    requestImageMaxBytes?: number;\n    retryPolicy?: RetryPolicyConfig;\n}',
+    declaration: 'export interface PiAiProviderProfile {\n    apiKeyEnv?: string;\n    displayName?: string;\n    accountLabel?: string;\n    api?: string;\n    baseURL?: string;\n    models?: PiAiModelProfile[];\n    modelOverrides?: Record<string, PiAiModelOverride>;\n    compat?: PiAiCompatProfile;\n    defaultContextWindow?: number;\n    defaultMaxTokens?: number;\n    defaultInput?: PiAiModality[];\n    headers?: Record<string, string>;\n    reasoning?: ModelThinkingLevel;\n    thinkingBudgets?: ThinkingBudgets;\n    cacheRetention?: CacheRetention;\n    transport?: Transport;\n    timeoutMs?: number;\n    websocketConnectTimeoutMs?: number;\n    streamIdleTimeoutMs?: number;\n    maxRequestImageBytes?: number;\n    maxRequestImages?: number;\n    imageOffloadCountQuantum?: number;\n    requestImageBudgetCount?: number;\n    requestImagePixelBudget?: number;\n    requestImageMaxDimension?: number;\n    requestImageMaxBytes?: number;\n    retryPolicy?: RetryPolicyConfig;\n}',
   },
   {
     name: 'PiAiProviderRegistration',
@@ -11857,6 +11945,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PromptSubmitResult',
     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
+  },
+  {
+    name: 'ProviderConnectionFailure',
+    declaration: 'export type ProviderConnectionFailure = \'not-committed\' | \'failed\';',
+  },
+  {
+    name: 'ProviderConnectionNotice',
+    declaration: 'export interface ProviderConnectionNotice {\n    readonly message: string;\n    readonly url?: string;\n    readonly code?: string;\n}',
+  },
+  {
+    name: 'ProviderConnectionOutcome',
+    declaration: 'export type ProviderConnectionOutcome = \'authorized\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'ProviderConnectionStatus',
+    declaration: 'export interface ProviderConnectionStatus {\n    readonly configured: boolean;\n    readonly secondaryConfigured?: boolean;\n    readonly inFlight: boolean;\n    readonly identities?: Readonly<Partial<Record<CodexAccount, CodexAccountIdentity>>>;\n}',
+  },
+  {
+    name: 'ProviderConnectionView',
+    declaration: 'export interface ProviderConnectionView extends ProviderConnectionStatus {\n    readonly notice?: ProviderConnectionNotice;\n    readonly outcome?: ProviderConnectionOutcome;\n    readonly failure?: ProviderConnectionFailure;\n}',
   },
   {
     name: 'ProviderRequestId',

@@ -19,10 +19,14 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { CredentialsController } from './credentials.ts'
 import { ModelController } from './models.ts'
+import { ProviderConnectionsController } from './provider-connections.ts'
+import { ClaudeSubscriptionController } from './claude-subscription.ts'
 import type { SettingsDocumentOpenValue } from './types.ts'
 
 export { CredentialsController } from './credentials.ts'
 export { ModelController } from './models.ts'
+export { ProviderConnectionsController } from './provider-connections.ts'
+export { ClaudeSubscriptionController } from './claude-subscription.ts'
 export type * from './types.ts'
 
 const settingsNamespaceRequestSchema = z.object({ ns: z.string().min(1) })
@@ -90,6 +94,8 @@ export class SettingsController extends TypertRemoteService {
     this.openTextFile = internals.openTextFile ?? openNativeTextFile
     ctx.plugin(CredentialsController)
     ctx.plugin(ModelController)
+    ctx.plugin(ProviderConnectionsController)
+    ctx.plugin(ClaudeSubscriptionController)
   }
 
   /**

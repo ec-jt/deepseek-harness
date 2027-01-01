@@ -11,6 +11,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import LlmRuntime, { createMessage, createUserMessage, userAgent } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
+import { ProviderConnectionsController } from '@deepseek-ai/dsh-api-settings-controller'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
 import { profileComposition } from '../../../settings/settings/tests/profile-composition.ts'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
@@ -39,6 +40,7 @@ afterEach(async () => {
   root = undefined
   await closeMockServers()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 /** Boot the dormant composition: a bare `llm-pi-ai` row with no config at all. */
@@ -79,6 +81,42 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
 }
 
 describe('llm-pi-ai real dormant composition', () => {
+  it('connects both Codex accounts from a fresh profile and keeps the surviving catalog after removal', async () => {
+    const { ctx } = await loadComposition()
+    await ctx.plugin(ProviderConnectionsController)
+    const connection = ctx.providerConnectionsController
+    // Exercise the actual device flow, replacing its HTTP boundary only.
+    let grant = 0
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      switch (url.pathname) {
+        case '/api/accounts/deviceauth/usercode':
+          return Response.json({ device_auth_id: 'fixture', user_code: 'TEST-ONLY', interval: 0 })
+        case '/api/accounts/deviceauth/token':
+          return Response.json({ authorization_code: 'fixture', code_verifier: 'fixture' })
+        case '/oauth/token': {
+          const payload = Buffer.from(JSON.stringify({
+            'https://api.openai.com/auth': { chatgpt_account_id: 'account-' + (++grant) },
+          })).toString('base64url')
+          return Response.json({ access_token: `e30.${payload}.fixture`, refresh_token: 'fixture', expires_in: 3600 })
+        }
+        default: throw new Error('Unexpected HTTP request during simulated device login')
+      }
+    })
+    for (const id of ['openai-codex', 'openai-codex-2'] as const) {
+      await connection.begin(id)
+      await vi.waitFor(async () => {
+        expect((await connection.status()).inFlight).toBe(false)
+        expect(ctx.llm.listProviders().map(row => row.id)).toContain(id)
+        expect(await ctx.llm.listModels(id)).not.toHaveLength(0)
+      }, { timeout: 5000 })
+    }
+    expect(grant).toBe(2)
+    await connection.signOut('openai-codex')
+    expect(await ctx.llm.listModels('openai-codex')).toEqual([])
+    expect(await ctx.llm.listModels('openai-codex-2')).not.toHaveLength(0)
+  }, 15000)
+
   it('dispatches header contributors through the Loader-mounted adapter', async () => {
     const server = await mockServer([{ events: textEvents }])
     const { ctx, settingsPath } = await loadComposition()
@@ -140,6 +178,8 @@ describe('llm-pi-ai real dormant composition', () => {
     // pi-ai's Sign in with ChatGPT needs an installation ID the harness does
     // not supply, so the route offers only its key login.
     expect(methods('openai')).toEqual(['api-key'])
+    expect(methods('openai-codex')).toEqual(['oauth'])
+    expect(methods('openai-codex-2')).toEqual(['oauth'])
     expect(methods('anthropic')).toEqual(['oauth', 'api-key'])
   })
 

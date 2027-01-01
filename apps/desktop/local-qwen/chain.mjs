@@ -64,7 +64,7 @@ export async function chain(driver, actions, signal) {
 }
 
 // Install inside the program runtime. Ask the real provider again for every call, including retries.
-export function installNativeChain(cua, {focusHarness = false} = {}) {
+export function installNativeChain(cua, {backgroundOnly = false} = {}) {
   cua.checkPermissions = async actions => {
     if (actions !== undefined) validate(actions)
     return assessAccess(await cua.getCapabilities(), actions)
@@ -82,39 +82,65 @@ export function installNativeChain(cua, {focusHarness = false} = {}) {
     }
     if (!access.ready) return {ok:false, completed:0, phase:'preflight', failure:access.guidance, access}
     const keyboardTarget = keyboard===win ? 'windows' : 'macos'
-    if (access.platform!==keyboardTarget && batch.some(a=>a.type==='type'||a.type==='press')) {
+    const keys = batch.some(a=>a.type==='type'||a.type==='press')
+    if (access.platform!==keyboardTarget && keys) {
       return {ok:false, completed:0, phase:'preflight', failure:access.platform==='macos'
         ? 'Pass the approved Mac application as the third argument to cua.chain for keyboard input.'
         : 'Use the selected Windows window for keyboard input. Omit the third argument to cua.chain.'}
     }
-    if (focusHarness && access.platform==='macos' && batch.some(a=>a.type==='type'||a.type==='press')) {
+    if (access.platform==='macos' && keys) {
+      if (backgroundOnly) return {ok:false, completed:0, phase:'preflight',
+        failure:'Keyboard input is disabled for unattended background tests. Use window actions or accessibility.'}
       try {
-        const windows = await keyboard.getWindows()
-        const target = windows.find(w=>w.windowId===win.windowId && w.isOnScreen)
-        if (!target) throw Error('The keyboard app does not own the selected visible window.')
-        // Background clicks can navigate Electron without focusing a text field.
-        // Activate before the click, never replay keystrokes after a missed field.
-        if (target.appName==='DeepSeek Harness') {
-          await keyboard.activate()
-          const front = (await keyboard.getWindows()).find(w=>w.isOnScreen)
-          if (front?.windowId!==win.windowId) throw Error('Another Harness window is in front. Recheck the target.')
+        // macOS keyboard input is addressed to the app. Never activate it to resolve
+        // ambiguity: reject the entire batch before sending even its first click.
+        const visible = (await keyboard.getWindows()).filter(w=>w.isOnScreen)
+        const target = visible.find(w=>w.windowId===win.windowId)
+        if (!target) throw Error('The app does not own the selected visible window.')
+        if (target.appName==='Harness Dev' || target.appName==='DeepSeek Harness') {
+          const front = visible.find(w=>w===target || !isTitleBarAccessory(w.bounds,target.bounds))
+          if (front!==target) throw Error('Another Harness window is in front. Recheck the target.')
         }
       } catch (error) {
         if (error.name==='AbortError') throw error
         return {ok:false,completed:0,phase:'preflight',failure:String(error.message).split('\n')[0].slice(0,240)}
       }
     }
-    return nativeChain(win, batch, keyboard)
+    return nativeChain(win, batch, keyboard, access.platform)
   }
 }
 
+function isTitleBarAccessory(child, parent) {
+  if (!child || !parent) return false
+  const x = child.x-parent.x, y = child.y-parent.y
+  return x>=0 && y>=0 && x+child.width<=100 && y+child.height<=44
+}
+
+// Electron can expose just the Mac window buttons while the first AX query
+// enables its content tree. Refresh that observation once, never an input.
+async function nativeSnapshot(win, platform) {
+  const state = await win.getAccessibilityTree()
+  if (platform!=='macos' || !state.includes('subrole=AXCloseButton') || state.includes('AXWebArea')) return state
+  const rows = state.split('\n').filter(line=>line.trimStart().startsWith('- '))
+  if (rows.some(row=>!/^\s*- (?:\[\d+\] )?(?:AXWindow\b|AXGroup\b|AXButton subrole=AX(?:Close|FullScreen|Minimize|Zoom)Button\b)/.test(row))) return state
+  await new Promise(resolve=>setTimeout(resolve,350))
+  return win.getAccessibilityTree()
+}
+
 // Every native action still travels through the original app consent, input and logging services.
-function nativeChain(win, actions, keyboard) {
+function nativeChain(win, actions, keyboard, platform) {
   return chain({
-    snapshot: () => win.getAccessibilityTree(),
+    snapshot: () => nativeSnapshot(win, platform),
     screenshot: () => win.getScreenshot(),
-    act(a) {
+    async act(a) {
       const target = a.element ?? [a.x,a.y]
+      // A Mac element click should press the control itself. Its geometric center
+      // can be clipped or covered by a draggable title bar, even in the foreground.
+      if (platform==='macos' && a.type==='click' && a.element) {
+        const result = await win.invoke(a.element)
+        if (!result.dispatched) throw Error('No default accessibility action. Inspect the window before choosing a pointer target.')
+        return result
+      }
       switch (a.type) {
         case 'click': case 'double_click': return win.click(target, {clickCount:a.type==='click'?1:2})
         case 'move': return win.mouseMove(target)

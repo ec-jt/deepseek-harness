@@ -1,5 +1,5 @@
 /** Harness home and persistent Electron browser data for unpackaged Desktop launches. */
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { defaultDshHome, DSH_HOME_ENV, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
@@ -16,6 +16,29 @@ function running(pid: number): boolean {
   } catch (error) {
     return error instanceof Error && 'code' in error && error.code === 'EPERM'
   }
+}
+
+/**
+ * Reserve the shared build outputs before preparing the project or starting any watchers.
+ * @param appRoot - Desktop source directory on macOS.
+ * @returns Release the reservation when the launcher exits.
+ */
+export function reserveLiveCheckout(appRoot: string): () => void {
+  const lock = join(appRoot, '.desktop-dev', 'live.lock')
+  const owner = String(process.pid)
+  mkdirSync(dirname(lock), { recursive: true })
+  try {
+    symlinkSync(owner, lock)
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+    const pid = readlinkSync(lock)
+    if (!/^[1-9]\d{0,8}$/u.test(pid) || running(Number(pid))) {
+      throw new Error('Harness Dev is already running in this checkout. Quit it before restarting.')
+    }
+    unlinkSync(lock)
+    symlinkSync(owner, lock)
+  }
+  return () => { if (readlinkSync(lock) === owner) unlinkSync(lock) }
 }
 
 /** Chromium links `SingletonLock` to `<host>-<pid>` while a browser process owns the profile on macOS and Linux. */

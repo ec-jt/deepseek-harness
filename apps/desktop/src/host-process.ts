@@ -54,6 +54,11 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly type: 'starting'
   readonly runId: PluginOperationRunId
 } | { readonly type: 'shutdown-complete' } | {
+  readonly type: 'live-injections'
+  readonly requestId: number
+  readonly injections: readonly unknown[]
+  readonly error?: string
+} | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string; readonly sha256: string; readonly size: number } | null
@@ -108,6 +113,9 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
       return true
     case 'ready':
       return isOwnedHostUrl(candidate.url)
+    case 'live-injections':
+      return Number.isSafeInteger(candidate.requestId) && Array.isArray(candidate.injections)
+        && (candidate.error === undefined || typeof candidate.error === 'string')
     case 'platform-session': {
       const session = candidate.session
       if (session === null) return true
@@ -207,6 +215,7 @@ export interface DesktopHostProcessOptions {
   readonly frameReceiverPath?: string
   /** Use the bundled private desktop overlay in a local Qwen build. */
   readonly localQwen?: boolean
+  readonly liveWorkspace?: string
   /** Receives the first unexpected child failure, including after readiness. */
   readonly onFailure?: ((error: Error) => void) | undefined
   /** Private credential updates for embedded Platform views. */
@@ -271,6 +280,7 @@ export class DesktopHostProcess {
       ...packageManager === undefined ? [] : [packageManager.pnpm, packageManager.nodeBin],
       ...(frameReceiverPath === undefined ? [] : ['--frame-receiver-path', frameReceiverPath]),
       ...(this.options.localQwen ? ['--local-qwen'] : []),
+      ...(this.options.liveWorkspace ? ['--live-workspace', this.options.liveWorkspace] : []),
     ], {
       cwd: this.projectDir,
       env: desktopNodeEnvironment(this.node, undefined, environment),
@@ -387,8 +397,17 @@ export class DesktopHostProcess {
     return response.resource
   }
 
+  /** @returns The current authenticated boot graph after live plugin rebuilds. */
+  async liveInjections(): Promise<readonly unknown[]> {
+    if (!this.options.liveWorkspace) throw new Error('Desktop live development is disabled')
+    const response = await this.control({ type: 'live-injections' }, 10_000, 'Live Host did not respond', 'live development')
+    if (response.type !== 'live-injections') throw new Error('Host returned a different control response')
+    return response.injections
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
+      | { readonly type: 'live-injections' }
       | { readonly type: 'file-drag-resource'; readonly address: string },
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {

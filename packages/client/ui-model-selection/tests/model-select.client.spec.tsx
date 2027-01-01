@@ -224,6 +224,44 @@ describe('ModelSelect catalog badges', () => {
 })
 
 describe('ModelSelect reasoning effort', () => {
+  it.each(['opus', 'sonnet'])('selects and clears Claude %s effort on the same route', async (model) => {
+    const route = { provider: 'claude-code', model }
+    const name = model === 'opus' ? 'Claude Opus' : 'Claude Sonnet'
+    const efforts = [
+      { id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' },
+      { id: 'xhigh', name: 'Extra High' }, { id: 'max', name: 'Max' },
+    ]
+    const groups = [{ id: route.provider, name: 'Claude subscription', models: [{ id: model, name, reasoning: { efforts } }] }]
+    const directory = createSnapshotStore(state({ groups, current: route }))
+    const select = vi.fn(async (selection: ModelSelection) => {
+      directory.set(state({ groups, current: selection }))
+      return { ok: true as const, value: undefined }
+    })
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel} locked={false} available
+      directory={directory} load={vi.fn()} resolveText={resolveText} select={select} t={t} />)
+    const trigger = screen.getByRole('button', { name: /Claude/ })
+    const openEffort = () => {
+      fireEvent.click(trigger)
+      fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    }
+    openEffort()
+    expect(screen.getAllByRole('menuitemradio').map(item => item.textContent))
+      .toEqual(['Default', 'Low', 'Medium', 'High', 'Extra High', 'Max'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Extra High' }))
+    await waitFor(() => {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(trigger.textContent).toContain('Extra High')
+    })
+    expect(select).toHaveBeenLastCalledWith({ ...route, reasoningEffort: 'xhigh' })
+    openEffort()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Default' }))
+    await waitFor(() => {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(trigger.textContent).toContain('Default')
+    })
+    expect(select).toHaveBeenLastCalledWith(route)
+  })
+
   it('keeps the compact Models icon when teamwork is enabled without an icon contribution', () => {
     render(<ModelSelect {...responsiveHooks()} renderSlot={(_name, _owner, options) => options?.fallback ?? null}
       locked={false} available directory={createSnapshotStore(state())} load={vi.fn()} resolveText={resolveText}

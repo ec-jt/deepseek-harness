@@ -76,6 +76,40 @@
   min-height: 28px;
 }
 
+.subscriptionDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.subscriptionDetails .rowHead {
+  flex-wrap: wrap;
+}
+
+.subscriptionDetails [role='status'] {
+  flex: initial;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subscriptionPending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.subscriptionRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-settings-card-stroke);
+}
+
 .rowIdentity {
   display: inline-flex;
   flex-wrap: wrap;
